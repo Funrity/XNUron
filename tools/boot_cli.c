@@ -357,6 +357,12 @@ int main(int argc, char **argv) {
                         fprintf(stderr, " ref@%llx(fn@%llx)", (unsigned long long)(vpc & 0xfffffffffull), (unsigned long long)(fv & 0xfffffffffull)); nref++; break; } } } }
                 fprintf(stderr, "\n"); nprint++; } } } }
         fprintf(stderr, "[nand-standin] 0.4.694 MODELLED setProperty one-shot: state %u (0 not fired, 1 in call, 2 returned) provider=%llx fn=%llx ret=0x%llx vtable-read-failed=%d\n", c7->nh_n, (unsigned long long)c7->nh_prov, (unsigned long long)c7->nh_fn, (unsigned long long)c7->nh_ret, c7->nh_vt_ok);
+        { /* 0.4.698 diagnostic (changes nothing): class-like C strings in the kernel image that could back a block device for restored (BlockStorage / RAMDisk / HDIX / MediaBSD / Storage*) */
+          static const char *tok[] = { "BlockStorage", "RAMDisk", "RamDisk", "HDIX", "MediaBSD", "IOMedia", "StorageDriver", "MemoryDisk", "VirtualDisk" };
+          int nst = 0; for (uint64_t pa8 = 0x801004000ull; pa8 < 0x801004000ull + 0x2400000ull && nst < 120; pa8 += 0x1000) { uint8_t *q8 = a64m_ram_at(m, pa8, 0x1000); if (!q8) continue;
+            for (uint32_t o = 0; o + 10 < 0x1000 && nst < 120; o++) { if (!(q8[o] == 'I' || q8[o] == 'A') || (o && q8[o - 1])) continue; uint32_t l = 0; while (o + l < 0x1000 && q8[o + l] >= 0x21 && q8[o + l] < 0x7f && l < 60) l++; if (o + l >= 0x1000 || q8[o + l] || l < 8) continue;
+              char b2[64]; memcpy(b2, q8 + o, l); b2[l] = 0; int hit = 0; for (unsigned k = 0; k < sizeof tok / sizeof tok[0]; k++) if (strstr(b2, tok[k])) hit = 1; if (!hit || strchr(b2, '%') || strchr(b2, ':')) continue;
+              fprintf(stderr, "[stcls] %s\n", b2); nst++; } } }
         fprintf(stderr, "[boot-req] 0.4.675 modelled boot request: state %u (0 not issued, 1 issued, 2 returned) rtbuddy %llx\n", c7->bt_n, (unsigned long long)c7->bt_obj);
         { /* 0.4.681 diagnostic (changes nothing): is a generic NVMe stack inside the kernelcache? is there a kext resource request? Scan the kernel image area of RAM for these strings and print VA + context (VA = PA + 0xfffffff007004000 - 0x801004000). */
           static const char *nd[] = { "IONVMeFamily", "IONVMeController", "IONVMe", "AppleNVMe", "AppleANS2NVMeController", "AppleANS2CGNVMeController", "ANS2Endpoint", "OSKextRequestResource", "equestResource", "requested resource", "kextd", "apcie", "AppleT8020PCIe", "IOPCIFamily", "NAND service", "RTBuddyFirmwareBundle", "ans,", "nvme" };
