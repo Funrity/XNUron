@@ -1232,6 +1232,15 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
                 c->bt_n = 1; c->bt_obj = c->x[0]; memcpy(c->bt_save, c->x, sizeof c->bt_save); c->bt_sp = c->sp; c->x[1] = 0; c->x[2] = 0; c->x[30] = pc; c->pc = c->bt_target; c->steps++; return 1; } }
         else if (c->bt_n == 1 && c->sp == c->bt_sp) { memcpy(c->x, c->bt_save, sizeof c->bt_save); c->bt_n = 2; }   /* the call returned: registers back, the original instruction runs next */
     }
+    /* 0.4.694 MODELLED one-shot call (ASSUMPTION, NOT what real hardware does): at nh_pc (entry of AppleANS2NVMeController::probe, x0 = controller, x1 = provider nub) the function that the nub's own vtable slot +200 points to (IORegistryEntry::setProperty(const char *key, const char *string), which creates an OSString) is called ONCE directly (pc = that function; no BLRAA, no PAC signing) with x0 = provider, x1 = nh_key, x2 = nh_val; the call returns to nh_pc, the registers x0..x30/sp are restored and probe then runs unchanged. Real firmware path: the ANS2 driver itself sets AppleNANDStatus="Ready" after its NAND bring-up (needs the ANS coprocessor, not emulated). */
+    if (__builtin_expect(c->nh_pc != 0, 0) && pc == c->nh_pc) {
+        if (c->nh_n == 0 && c->x[1] != 0 && i == 0xd503237fu) { uint64_t vt = 0, fn = 0;
+            if (!rt_rd(c, c->x[1], &vt) && !rt_rd(c, vt + 200, &fn) && (fn >> 36) == 0xfffffff0ull && !(fn & 3)) {
+                c->nh_n = 1; c->nh_fn = fn; c->nh_prov = c->x[1]; memcpy(c->nh_save, c->x, sizeof c->nh_save); c->nh_sp = c->sp;
+                c->x[0] = c->x[1]; c->x[1] = c->nh_key; c->x[2] = c->nh_val; c->x[30] = pc; c->pc = fn; c->steps++; return 1; }
+            else c->nh_vt_ok = -1; }
+        else if (c->nh_n == 1 && c->sp == c->nh_sp) { c->nh_ret = c->x[0]; memcpy(c->x, c->nh_save, sizeof c->nh_save); c->nh_n = 2; }
+    }
     if (__builtin_expect(c->ct_arm_pc != 0, 0) && !c->ct_done) {
         if (!c->ct_on && pc == c->ct_arm_pc) { uint64_t q = 0; if ((c->ct_off == ~0ull ? (q = c->x[0], 0) : rt_rd(c, c->x[0] + c->ct_off, &q)) == 0 && (q & 0xffffffull) == c->ct_val) { c->ct_on = 1; c->ct_sp_page = c->sp >> 14; c->ct_last = 0; c->ct_cnt = 0; } }
         if (c->ct_on && (c->sp >> 14) == c->ct_sp_page) { if (pc != c->ct_last + 4 && c->ct_n < c->ct_cap && c->ct_n < 4096) c->ct_buf[c->ct_n++] = pc; c->ct_last = pc; if (++c->ct_cnt > c->ct_max || c->ct_n >= c->ct_cap) { c->ct_on = 0; c->ct_done = 1; } }
@@ -1344,7 +1353,7 @@ int a64_add_device(A64 *c, const A64Dev *d) {
 }
 
 static void wb_rebuild(A64 *c) {
-    uint64_t l[] = { c->e6_pc ? 0xfffffff007ed1ca8ull : 0, c->cap_pc, c->hk_pc, c->wp_pc, c->wp_pc ? 0xfffffff0082e94dcull : 0, c->wp_pc ? 0xfffffff008075e48ull : 0, c->wp_pc ? 0xfffffff0082e9becull : 0,
+    uint64_t l[] = { c->e6_pc ? 0xfffffff007ed1ca8ull : 0, c->nh_pc, c->cap_pc, c->hk_pc, c->wp_pc, c->wp_pc ? 0xfffffff0082e94dcull : 0, c->wp_pc ? 0xfffffff008075e48ull : 0, c->wp_pc ? 0xfffffff0082e9becull : 0,
         c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->pp_pc, c->tr_pc, c->snap_pc, c->hist_pc, c->ctr_pc };
     c->mw_any = (c->bh_hi && c->bh_n < 64) || (c->watch_hi && c->watch_n < 24) || (c->sw_hi && c->sw_n < 16) || (c->swb[0].hi && c->swb[0].n < 8) || (c->swb[1].hi && c->swb[1].n < 8);   /* 0.4.690: memory-watch recorders only while one can still record */
     memset(c->wb, 0, sizeof c->wb);
