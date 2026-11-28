@@ -349,7 +349,7 @@ static int ld(A64 *c, uint64_t a, int sz, uint64_t *out) {
     if (p) {
         uint64_t v = 0;
         memcpy(&v, p, 1u << sz);   /* host is little-endian */
-        watch_rec(c, a, sz, v, 0); acc_rec(c, va, sz, v, 0);
+        if (__builtin_expect(c->mw_any, 0)) watch_rec(c, a, sz, v, 0); acc_rec(c, va, sz, v, 0);
         *out = v;
         return 0;
     }
@@ -379,7 +379,7 @@ static int st(A64 *c, uint64_t a, int sz, uint64_t v) {
     }
     uint8_t *p = ptr(c, a, 1u << sz);
     if (p) { if (c->vw_val && c->vw_n < 8 && ((sz == 3 && v == c->vw_val) || (sz == 2 && v == (c->vw_val & 0xFFFFFFFFull)))) { unsigned k = c->vw_n++; c->vw[k].pc = c->pc_hist[(c->pc_hist_i + A64_PC_HIST - 1) % A64_PC_HIST]; c->vw[k].va = va; c->vw[k].pa = a; c->vw[k].sz = (uint8_t)(1u << sz); c->vw[k].lr = c->x[30]; for (int q = 0; q < 4; q++) c->vw[k].x[q] = c->x[q]; }
-        sw_rec(c, a, sz, v); watch_rec(c, a, sz, v, 1); acc_rec(c, va, sz, v, 1); memcpy(p, &v, 1u << sz); return 0; }
+        if (__builtin_expect(c->mw_any, 0)) { sw_rec(c, a, sz, v); watch_rec(c, a, sz, v, 1); } acc_rec(c, va, sz, v, 1); memcpy(p, &v, 1u << sz); return 0; }
     const A64Dev *d = find_dev(c, a, 1u << sz);
     if (d && d->write) { d->write(d->ud, a - d->base, 1u << sz, v & ones(8u << sz)); return 0; }
     if (!c->xab_n++) { c->xab_pa = a; c->xab_w = 1; }
@@ -1346,6 +1346,7 @@ int a64_add_device(A64 *c, const A64Dev *d) {
 static void wb_rebuild(A64 *c) {
     uint64_t l[] = { c->e6_pc ? 0xfffffff007ed1ca8ull : 0, c->cap_pc, c->hk_pc, c->wp_pc, c->wp_pc ? 0xfffffff0082e94dcull : 0, c->wp_pc ? 0xfffffff008075e48ull : 0, c->wp_pc ? 0xfffffff0082e9becull : 0,
         c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->pp_pc, c->tr_pc, c->snap_pc, c->hist_pc, c->ctr_pc };
+    c->mw_any = (c->bh_hi && c->bh_n < 64) || (c->watch_hi && c->watch_n < 24) || (c->sw_hi && c->sw_n < 16) || (c->swb[0].hi && c->swb[0].n < 8) || (c->swb[1].hi && c->swb[1].n < 8);   /* 0.4.690: memory-watch recorders only while one can still record */
     memset(c->wb, 0, sizeof c->wb);
     for (unsigned k = 0; k < sizeof l / sizeof l[0]; k++) if (l[k]) c->wb[(l[k] >> 2) & 4095] = 1;
 }
