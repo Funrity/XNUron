@@ -1235,10 +1235,10 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
     /* 0.4.694 MODELLED one-shot call (ASSUMPTION, NOT what real hardware does): at nh_pc (entry of AppleANS2NVMeController::probe, x0 = controller, x1 = provider nub) the function that the nub's own vtable slot +200 points to (IORegistryEntry::setProperty(const char *key, const char *string), which creates an OSString) is called ONCE directly (pc = that function; no BLRAA, no PAC signing) with x0 = provider, x1 = nh_key, x2 = nh_val; the call returns to nh_pc, the registers x0..x30/sp are restored and probe then runs unchanged. Real firmware path: the ANS2 driver itself sets AppleNANDStatus="Ready" after its NAND bring-up (needs the ANS coprocessor, not emulated). */
     if (__builtin_expect(c->nh_pc != 0, 0) && pc == c->nh_pc) {
         if (c->nh_n == 0 && c->x[1] != 0 && i == 0xd503237fu) { uint64_t vt = 0, fn = 0;
-            if (!rt_rd(c, c->x[1], &vt) && !rt_rd(c, vt + 200, &fn) && (fn >> 36) == 0xfffffff0ull && !(fn & 3)) {
+            if (!rt_rd(c, c->x[1], &vt) && !rt_rd(c, vt + 200, &fn) && (fn >> 32) == 0xfffffff0ull && !(fn & 3)) {
                 c->nh_n = 1; c->nh_fn = fn; c->nh_prov = c->x[1]; memcpy(c->nh_save, c->x, sizeof c->nh_save); c->nh_sp = c->sp;
                 c->x[0] = c->x[1]; c->x[1] = c->nh_key; c->x[2] = c->nh_val; c->x[30] = pc; c->pc = fn; c->steps++; return 1; }
-            else c->nh_vt_ok = -1; }
+            else { c->nh_vt_ok = -1; c->nh_fn = fn; c->nh_prov = vt; } }
         else if (c->nh_n == 1 && c->sp == c->nh_sp) { c->nh_ret = c->x[0]; memcpy(c->x, c->nh_save, sizeof c->nh_save); c->nh_n = 2; }
     }
     if (__builtin_expect(c->ct_arm_pc != 0, 0) && !c->ct_done) {
