@@ -1237,7 +1237,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
        step 1 (0.4.700, only when the kernel's memory device md0 exists): mdevadd(-1, nh_disk_pa >> 12, nh_disk_pages, phys=1) -> block dev_t of md1;
        step 2: devfs_make_node(dev, DEVFS_BLOCK, 0, 5, 0600, "disk0"); step 3: devfs_make_node(cdev(md1), DEVFS_CHAR, 0, 5, 0600, "rdisk0").
        The name strings are written just below the stack pointer and the callee runs on a lowered sp. Real firmware path: the NVMe/ANS driver publishes IOMedia disk0 over the real NAND (ANS coprocessor: not emulated). */
-    if (__builtin_expect(c->nh_pc != 0, 0) && (pc == c->nh_pc || pc == c->nh_pc2) && i == 0xd503237fu) {
+    if (__builtin_expect(c->nh_pc != 0, 0) && (pc == c->nh_pc || pc == c->nh_pc2 || pc == c->nh_pc3) && (i == 0xd503237fu || (c->nh_pc3 == pc && (c->nh_vt_ok = -2)))) {
         if (c->nh_infl && c->sp == c->nh_csp) {   /* a call returned here */
             uint64_t r = c->x[0]; c->nh_rets[c->nh_step < 4 ? c->nh_step : 3] = r; memcpy(c->x, c->nh_save, sizeof c->nh_save); c->sp = c->nh_sp; c->nh_infl = 0;
             if (c->nh_step == 0) c->nh_ret = r;
@@ -1245,7 +1245,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
             if (c->nh_step < 99) c->nh_step++; }
         if (!c->nh_infl && c->nh_step < 4) {
             uint64_t fn = 0, a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0; int go = 0; const char *nm = NULL;
-            if (c->nh_step == 0) { uint64_t vt = 0; if (c->nh_n == 0 && c->x[1] != 0) { if (!rt_rd(c, c->x[1], &vt) && !rt_rd(c, vt + 200, &fn) && (fn >> 32) == 0xfffffff0ull && !(fn & 3)) { c->nh_n = 1; c->nh_fn = fn; c->nh_prov = c->x[1]; a0 = c->x[1]; a1 = c->nh_key; a2 = c->nh_val; go = 1; } else { c->nh_vt_ok = -1; c->nh_fn = fn; c->nh_prov = vt; c->nh_step = c->nh_disk ? 1 : 4; } } else c->nh_step = c->nh_disk ? 1 : 4; }
+            if (c->nh_step == 0) { uint64_t vt = 0; if (c->nh_n == 0 && c->x[1] != 0 && pc != c->nh_pc3) { if (!rt_rd(c, c->x[1], &vt) && !rt_rd(c, vt + 200, &fn) && (fn >> 32) == 0xfffffff0ull && !(fn & 3)) { c->nh_n = 1; c->nh_fn = fn; c->nh_prov = c->x[1]; a0 = c->x[1]; a1 = c->nh_key; a2 = c->nh_val; go = 1; } else { c->nh_vt_ok = -1; c->nh_fn = fn; c->nh_prov = vt; c->nh_step = c->nh_disk ? 1 : 4; } } else c->nh_step = c->nh_disk ? 1 : 4; }
             if (c->nh_step == 1 && !go) { uint64_t q = 0; if (c->nh_disk && !rt_rd(c, 0xfffffff009132490ull + 8, &q) && ((q >> 32) & 1)) { c->nh_mdready = 1; fn = c->nh_mdevadd; a0 = (uint64_t)(int64_t)-1; a1 = c->nh_disk_pa >> 12; a2 = c->nh_disk_pages; a3 = 1; go = 1; } else c->nh_mdready = c->nh_disk ? -1 : 0; }
             if (c->nh_step == 2 && !go) { fn = c->nh_devfs; a0 = c->nh_dev; a1 = 1; a2 = 0; a3 = 5; a4 = 0x180; nm = "disk0"; go = 1; }
             if (c->nh_step == 3 && !go) { fn = c->nh_devfs; a0 = c->nh_cdev; a1 = 0; a2 = 0; a3 = 5; a4 = 0x180; nm = "rdisk0"; go = 1; }
@@ -1367,7 +1367,7 @@ int a64_add_device(A64 *c, const A64Dev *d) {
 }
 
 static void wb_rebuild(A64 *c) {
-    uint64_t l[] = { c->e6_pc ? 0xfffffff007ed1ca8ull : 0, c->nh_pc, c->nh_pc2, c->cap_pc, c->hk_pc, c->wp_pc, c->wp_pc ? 0xfffffff0082e94dcull : 0, c->wp_pc ? 0xfffffff008075e48ull : 0, c->wp_pc ? 0xfffffff0082e9becull : 0,
+    uint64_t l[] = { c->e6_pc ? 0xfffffff007ed1ca8ull : 0, c->nh_pc, c->nh_pc2, c->nh_pc3, c->cap_pc, c->hk_pc, c->wp_pc, c->wp_pc ? 0xfffffff0082e94dcull : 0, c->wp_pc ? 0xfffffff008075e48ull : 0, c->wp_pc ? 0xfffffff0082e9becull : 0,
         c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->pp_pc, c->tr_pc, c->snap_pc, c->hist_pc, c->ctr_pc };
     c->mw_any = (c->bh_hi && c->bh_n < 64) || (c->watch_hi && c->watch_n < 24) || (c->sw_hi && c->sw_n < 16) || (c->swb[0].hi && c->swb[0].n < 8) || (c->swb[1].hi && c->swb[1].n < 8);   /* 0.4.690: memory-watch recorders only while one can still record */
     memset(c->wb, 0, sizeof c->wb);
