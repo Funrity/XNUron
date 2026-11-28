@@ -340,22 +340,21 @@ int main(int argc, char **argv) {
           for (uint64_t pg = 0xfffffff0082c0000ull; pg < 0xfffffff008330000ull; pg += 0x1000) { uint64_t pa8; uint8_t *q8; if (a64_virt_to_phys(c7, pg, &pa8) || !(q8 = a64m_ram_at(m, pa8, 0x1000))) continue;
             for (uint32_t o = 0; o < 0x1000; o += 4) { uint32_t w; memcpy(&w, q8 + o, 4); uint32_t t = w & 0xffc00000u; if ((t != 0x39000000u && t != 0x39400000u) || ((w >> 10) & 0xfff) != 220u) continue;
               fprintf(stderr, "[b220] %s w%u,[x%u,#220] at %llx\n", t == 0x39000000u ? "STRB" : "LDRB", w & 31, (w >> 5) & 31, (unsigned long long)((pg + o) & 0xfffffffffull)); } } }
-        { /* 0.4.693 diagnostic (changes nothing): __PRETTY_FUNCTION__ strings of AppleANS2NVMeController::probe/start (substring match, the whole C string is printed) and the ADRP+ADD references to each; for every reference the nearest preceding PACIBSP (a function entry) is printed as fn@ */
-          static const char *xs[] = { "AppleANS2NVMeController::probe(", "AppleANS2NVMeController::start(", "AppleANS2NVMeController::init", "AppleANS2NVMeController::" };
-          const uint64_t KB = 0x801004000ull, KV = 0xfffffff007004000ull, KL = 0x2400000ull;
-          unsigned nprint = 0;
-          for (unsigned k = 0; k < 3; k++) { size_t L = strlen(xs[k]); unsigned nfound = 0;
-            for (uint64_t pa8 = KB; pa8 < KB + KL && nfound < 4; pa8 += 0x1000) { uint8_t *q8 = a64m_ram_at(m, pa8, 0x1000 + 512); if (!q8) continue;
-              for (uint32_t o = 0; o < 0x1000 && nfound < 4; o++) { if (q8[o] != (uint8_t)xs[k][0] || memcmp(q8 + o, xs[k], L)) continue;
-                int64_t so = (int64_t)o; while (so > 0 && (int64_t)o - so < 120 && q8[so - 1]) so--; if (so > 0 && q8[so - 1]) continue;   /* string start (page-local) */
-                uint64_t sva = pa8 - KB + KV + (uint64_t)so; char sb[130]; size_t n = 0; for (int64_t z = so; z < so + 128 && q8[z] && n < 128; z++) sb[n++] = (q8[z] >= 32 && q8[z] < 127) ? (char)q8[z] : '.'; sb[n] = 0;
-                nfound++; unsigned nref = 0; fprintf(stderr, "[nstr] \"%s\" at %llx;", sb, (unsigned long long)(sva & 0xfffffffffull));
+        { /* 0.4.699 diagnostic (changes nothing): where does the kernel's memory-device code (bsd/dev/memdev.c: mdevadd) live? Exact C strings "md%d" / "rmd%d" / "disk%d" and their ADRP+ADD references; for the first reference of "md%d" the words of the whole function (from the nearest preceding PACIBSP, 360 words) are printed as [fnw] for offline disassembly */
+          static const char *xs[] = { "md%d", "rmd%d", "disk%d", "rdisk%d" };
+          const uint64_t KB = 0x801004000ull, KV = 0xfffffff007004000ull, KL = 0x2400000ull; int dumped = 0;
+          for (unsigned k = 0; k < 4; k++) { size_t L = strlen(xs[k]); unsigned nfound = 0;
+            for (uint64_t pa8 = KB; pa8 < KB + KL && nfound < 4; pa8 += 0x1000) { uint8_t *q8 = a64m_ram_at(m, pa8, 0x1000 + 64); if (!q8) continue;
+              for (uint32_t o = 1; o < 0x1000 && nfound < 4; o++) { if (q8[o] != (uint8_t)xs[k][0] || memcmp(q8 + o, xs[k], L + 1) || q8[o - 1]) continue;
+                uint64_t sva = pa8 - KB + KV + o; nfound++; unsigned nref = 0; fprintf(stderr, "[nstr] \"%s\" at %llx;", xs[k], (unsigned long long)(sva & 0xfffffffffull));
                 for (uint64_t pb = KB; pb < KB + KL && nref < 6; pb += 0x1000) { uint8_t *t8 = a64m_ram_at(m, pb, 0x1000); if (!t8) continue;
                   for (uint32_t oo = 0; oo + 16 < 0x1000 && nref < 6; oo += 4) { uint32_t w; memcpy(&w, t8 + oo, 4); if ((w & 0x9f000000u) != 0x90000000u) continue; unsigned rd = w & 31; int64_t im = (int64_t)(((w >> 5) & 0x7ffff) << 2 | ((w >> 29) & 3)); if (im & 0x100000) im -= 0x200000; uint64_t vpc = pb - KB + KV + oo; uint64_t pg = (vpc & ~0xfffull) + (uint64_t)(im << 12); if ((pg >> 12) != (sva >> 12)) continue;
                     for (unsigned d = 1; d <= 3; d++) { uint32_t w2; memcpy(&w2, t8 + oo + 4 * d, 4); if ((w2 & 0xffc00000u) == 0x91000000u && ((w2 >> 5) & 31) == rd && ((w2 >> 10) & 0xfff) == (sva & 0xfff)) {
                         uint64_t fv = vpc; uint32_t wf = 0; for (int back = 0; back < 4000; back++, fv -= 4) { uint64_t pp = fv - KV + KB; uint8_t *f8 = a64m_ram_at(m, pp, 4); if (!f8) break; memcpy(&wf, f8, 4); if (wf == 0xd503237fu) break; }
-                        fprintf(stderr, " ref@%llx(fn@%llx)", (unsigned long long)(vpc & 0xfffffffffull), (unsigned long long)(fv & 0xfffffffffull)); nref++; break; } } } }
-                fprintf(stderr, "\n"); nprint++; } } } }
+                        fprintf(stderr, " ref@%llx(fn@%llx)", (unsigned long long)(vpc & 0xfffffffffull), (unsigned long long)(fv & 0xfffffffffull)); nref++;
+                        if (k == 0 && !dumped) { dumped = 1; fprintf(stderr, "\n[fnw] %llx:", (unsigned long long)(fv & 0xfffffffffull)); for (int z = 0; z < 360; z++) { uint32_t ww = 0; uint8_t *f8 = a64m_ram_at(m, fv + 4 * z - KV + KB, 4); if (f8) memcpy(&ww, f8, 4); fprintf(stderr, " %08x", ww); } }
+                        break; } } } }
+                fprintf(stderr, "\n"); } } } }
         fprintf(stderr, "[nand-standin] 0.4.694 MODELLED setProperty one-shot: state %u (0 not fired, 1 in call, 2 returned) provider=%llx fn=%llx ret=0x%llx vtable-read-failed=%d\n", c7->nh_n, (unsigned long long)c7->nh_prov, (unsigned long long)c7->nh_fn, (unsigned long long)c7->nh_ret, c7->nh_vt_ok);
         { /* 0.4.698 diagnostic (changes nothing): class-like C strings in the kernel image that could back a block device for restored (BlockStorage / RAMDisk / HDIX / MediaBSD / Storage*) */
           static const char *tok[] = { "BlockStorage", "RAMDisk", "RamDisk", "HDIX", "MediaBSD", "IOMedia", "StorageDriver", "MemoryDisk", "VirtualDisk" };
