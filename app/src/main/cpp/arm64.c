@@ -1241,12 +1241,12 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
         if (c->nh_infl && c->sp == c->nh_csp) {   /* a call returned here */
             uint64_t r = c->x[0]; c->nh_rets[c->nh_step < 4 ? c->nh_step : 3] = r; memcpy(c->x, c->nh_save, sizeof c->nh_save); c->sp = c->nh_sp; c->nh_infl = 0;
             if (c->nh_step == 0) c->nh_ret = r;
-            if (c->nh_step == 1) { c->nh_dev = (uint32_t)r; uint64_t q = 0; if ((int32_t)r >= 0 && !rt_rd(c, 0xfffffff009132490ull + 0x30ull * (c->nh_dev & 0xffffff) + 24, &q)) c->nh_cdev = (uint32_t)q; else c->nh_step = 99; }
+            if (c->nh_step == 1) { c->nh_dev = (uint32_t)r; uint64_t q = 0; if ((int32_t)r >= 0 && !rt_rd(c, 0xfffffff00912e490ull + 0x30ull * (c->nh_dev & 0xffffff) + 24, &q)) c->nh_cdev = (uint32_t)q; else c->nh_step = 99; }
             if (c->nh_step < 99) c->nh_step++; }
         if (!c->nh_infl && c->nh_step < 4) {
             uint64_t fn = 0, a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0; int go = 0; const char *nm = NULL;
             if (c->nh_step == 0) { uint64_t vt = 0; if (c->nh_n == 0 && c->x[1] != 0 && pc != c->nh_pc3) { if (!rt_rd(c, c->x[1], &vt) && !rt_rd(c, vt + 200, &fn) && (fn >> 32) == 0xfffffff0ull && !(fn & 3)) { c->nh_n = 1; c->nh_fn = fn; c->nh_prov = c->x[1]; a0 = c->x[1]; a1 = c->nh_key; a2 = c->nh_val; go = 1; } else { c->nh_vt_ok = -1; c->nh_fn = fn; c->nh_prov = vt; c->nh_step = c->nh_disk ? 1 : 4; } } else c->nh_step = c->nh_disk ? 1 : 4; }
-            if (c->nh_step == 1 && !go) { uint64_t q = 0; if (c->nh_disk && !rt_rd(c, 0xfffffff009132490ull + 8, &q) && ((q >> 32) & 1)) { c->nh_mdready = 1; fn = c->nh_mdevadd; a0 = (uint64_t)(int64_t)-1; a1 = c->nh_disk_pa >> 12; a2 = c->nh_disk_pages; a3 = 1; go = 1; } else c->nh_mdready = c->nh_disk ? -1 : 0; }
+            if (c->nh_step == 1 && !go) { uint64_t q = 0; if (c->nh_disk && !rt_rd(c, 0xfffffff00912e490ull + 8, &q) && ((q >> 32) & 1)) { c->nh_mdready = 1; fn = c->nh_mdevadd; a0 = (uint64_t)(int64_t)-1; a1 = c->nh_disk_pa >> 12; a2 = c->nh_disk_pages; a3 = 1; go = 1; } else c->nh_mdready = c->nh_disk ? -1 : 0; }
             if (c->nh_step == 2 && !go) { fn = c->nh_devfs; a0 = c->nh_dev; a1 = 1; a2 = 0; a3 = 5; a4 = 0x180; nm = "disk0"; go = 1; }
             if (c->nh_step == 3 && !go) { fn = c->nh_devfs; a0 = c->nh_cdev; a1 = 0; a2 = 0; a3 = 5; a4 = 0x180; nm = "rdisk0"; go = 1; }
             if (go) {
