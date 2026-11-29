@@ -1429,7 +1429,7 @@ static int jit_class(const A64 *c, uint32_t w) {
 static int jit_try(A64 *c, uint64_t limit) {
     JitSt *j = c->jit ? c->jit : jit_get(c);
     if (!j || j->off) return 0;
-    if (c->tr_on | c->aw_val | c->vw_val | c->mw_any | (c->ct_arm_pc != 0) | (c->e6_arm & !c->e6_n)) return 0;
+    if (c->tr_on | c->aw_val | (c->ct_arm_pc != 0) | (c->e6_arm & !c->e6_n)) return 0;
     uint64_t pc = c->pc;
     if (pc & 3) return 0;
     const uint8_t *page;
