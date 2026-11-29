@@ -12,7 +12,7 @@ on:
         description: "Step limit, millions"
         default: "4000"
       sample:
-        description: "PC sampling profile (1 sample / 1009 steps), prints top functions"
+        description: "PC sampling profile (1 sample / 100003 steps), prints top functions"
         default: "false"
       profile:
         description: "gprof build (-pg), appends the flat profile to boot.err"
