@@ -411,7 +411,7 @@ void a64m_destroy(A64Machine *m) {
     if (!m) return;
     for (int k = 0; k < g_unk_n; k++) if (g_unk[k].m == m) memset(&g_unk[k], 0, sizeof g_unk[k]);   /* 0.4.110: drop the unknown-block entries of this machine (a later machine can get the same address and would inherit them) */
     for (unsigned k = 0; k < 24; k++) if (g_rr[k].m == m) g_rr[k].label[0] = 0;
-    pthread_mutex_destroy(&m->lock); free(m->cpu.cov); free(m->cpu.callseen); free(m->ram); for (int s = 0; s < 3; s++) free(m->slog[s]); free(m);
+    pthread_mutex_destroy(&m->lock); a64_jit_free(&m->cpu); free(m->cpu.cov); free(m->cpu.callseen); free(m->ram); for (int s = 0; s < 3; s++) free(m->slog[s]); free(m);
 }
 A64 *a64m_cpu(A64Machine *m) { return &m->cpu; }
 void a64m_mark_raw(A64Machine *m) { m->raw = true; }

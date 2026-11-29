@@ -143,6 +143,7 @@ typedef struct {
     /* 0.4.79 diagnostic: strings passed (x1/x2) to calls that look like DeviceTree property names but are not in the DeviceTree */
     int nm_on; uint32_t nm_dth[16384]; uint32_t nm_evh[8192]; uint64_t nm_seenp[4096]; unsigned nm_n, nm_calls; char nm[256][40]; uint64_t nm_pc[256];
     A64UnimplSvc on_unimpl_svc;
+    void *jit;               /* 0.4.712 block cache (arm64.c, lazily allocated, freed by a64_jit_free) */
 } A64;
 
 void a64_nm_add_dt_name(A64 *c, const char *name);   /* 0.4.79: register a DeviceTree property name (hash set) and switch the probe on */
@@ -154,6 +155,9 @@ int  a64_add_device(A64 *c, const A64Dev *d);   /* 0 ok, -1 table full/overlap *
 /* returns A64_RUN_HALTED, _LIMIT (step limit hit), _IDLE (WFI, nothing can
  * wake the core until a device raises IRQ or time advances), _FAULT (c->err). */
 int a64_run(A64 *c, uint64_t max_steps);
+void a64_jit_free(A64 *c);
+/* 0.4.712 block-cache statistics: blocks executed, instructions executed through blocks, blocks built, 'dead' entries (first instruction not eligible) */
+void a64_jit_stats(const A64 *c, uint64_t *runs, uint64_t *ops, uint64_t *built, uint64_t *dead);
 /* Add virtual time (used by hosts that sleep while the guest idles). */
 void a64_advance_time(A64 *c, uint64_t ticks);
 uint64_t a64_counter(const A64 *c);

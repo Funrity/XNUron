@@ -1367,12 +1367,130 @@ int a64_add_device(A64 *c, const A64Dev *d) {
     return 0;
 }
 
+
+/* ------------------------------------------------------------------------------------------------
+ * 0.4.712 block cache (stage 0 of the block JIT).  Hot straight-line runs of instructions are
+ * remembered as blocks; running a block skips the per-step overhead of step() (interrupt checks, fetch,
+ * hook bloom, coverage, ...) and executes the SAME exec() as the interpreter, so the semantics are
+ * identical by construction.  Safety rules:
+ *  - a block only contains instruction classes that cannot change EL/DAIF/MMU state, idle or halt
+ *    (no SYS/MSR/MRS/SVC/ERET/WFI; only HINT from the system group); it ends after the first branch;
+ *  - entry is validated every time: same virtual pc, same host page (= same translation) and the
+ *    stored instruction words still equal the memory (self-modifying code needs no IC/ISB);
+ *  - the block never runs if an interrupt could be taken inside it (timer deadline) or would exceed the step limit;
+ *  - any non-zero exec() result (exception) or a raised irq_line leaves the block at once;
+ *  - instructions never executed before (coverage diagnostics) and hook pcs are not put in blocks.
+ * XN_NOJIT=1 disables it, XN_JIT_THR=n sets the hotness threshold (1 = every pc: used to run the whole test-suite through blocks).
+ * ---------------------------------------------------------------------------------------------- */
+#define JB_MAX 64
+#define JB_BITS 13
+typedef struct { uint64_t pc; const uint8_t *host; uint32_t n, w0; uint32_t w[JB_MAX]; } JBlk;
+typedef struct { JBlk *tab; uint16_t *cnt; unsigned thr; int off; uint8_t wbsave[4096]; uint64_t runs, ops, built, dead; } JitSt;
+
+void a64_jit_free(A64 *c) { JitSt *j = c->jit; if (j) { free(j->tab); free(j->cnt); free(j); c->jit = NULL; } }
+void a64_jit_stats(const A64 *c, uint64_t *runs, uint64_t *ops, uint64_t *built, uint64_t *dead) {
+    const JitSt *j = c->jit; *runs = j ? j->runs : 0; *ops = j ? j->ops : 0; *built = j ? j->built : 0; *dead = j ? j->dead : 0;
+}
+static JitSt *jit_get(A64 *c) {
+    JitSt *j = c->jit;
+    if (j) return j;
+    j = calloc(1, sizeof *j);
+    if (!j) return NULL;
+    const char *t = getenv("XN_JIT_THR");
+    j->thr = t ? (unsigned)strtoul(t, 0, 10) : 24; if (!j->thr) j->thr = 1;
+    j->off = getenv("XN_NOJIT") != NULL;
+    if (!j->off) { j->tab = calloc((size_t)1 << JB_BITS, sizeof(JBlk)); j->cnt = calloc((size_t)1 << 16, sizeof(uint16_t)); if (!j->tab || !j->cnt) j->off = 1; }
+    c->jit = j;
+    return j;
+}
+/* 0 = not allowed in a block, 1 = ordinary, 2 = ends the block (branch) */
+static int jit_class(const A64 *c, uint32_t w) {
+    switch ((w >> 25) & 15) {
+    case 8: case 9: return 1;                                   /* data processing, immediate */
+    case 4: case 6: case 12: case 14: return 1;                 /* loads and stores */
+    case 5: case 13: case 7: case 15: return 1;                 /* data processing, register; SIMD/FP */
+    case 10: case 11: {
+        uint32_t t6 = w >> 26;
+        if (t6 == 0x05) return 2;                                                   /* B */
+        if (t6 == 0x25) { }                                                         /* BL */
+        else if ((w & 0xff000010u) == 0x54000000u) return 2;                        /* B.cond */
+        else if ((w & 0x7e000000u) == 0x34000000u) return 2;                        /* CBZ / CBNZ */
+        else if ((w & 0x7e000000u) == 0x36000000u) return 2;                        /* TBZ / TBNZ */
+        else if ((w & 0xfffffc1fu) == 0xd61f0000u || (w & 0xfffffc1fu) == 0xd65f0000u) return 2;   /* BR, RET */
+        else if ((w & 0xfffffc1fu) == 0xd63f0000u) { }                             /* BLR */
+        else if (w == 0xd65f0bffu || w == 0xd65f0fffu) return 2;                   /* RETAA, RETAB */
+        else if ((w & 0xfffff01fu) == 0xd503201fu) { unsigned h = (w >> 5) & 0x7f; return (h >= 2 && h <= 5) ? 0 : 1; }   /* HINT (NOP, PACIBSP, ...) but not WFE/WFI/SEV/SEVL */
+        else return 0;
+        return (c->nm_on || c->ex_seen) ? 0 : 2;                                    /* calls carry per-call diagnostics */
+    }
+    default: return 0;
+    }
+}
+static int jit_try(A64 *c, uint64_t limit) {
+    JitSt *j = c->jit ? c->jit : jit_get(c);
+    if (!j || j->off) return 0;
+    if (c->tr_on | c->aw_val | c->vw_val | c->mw_any | (c->ct_arm_pc != 0) | (c->e6_arm & !c->e6_n)) return 0;
+    uint64_t pc = c->pc;
+    if (pc & 3) return 0;
+    const uint8_t *page;
+    if (MMU_ON(c)) { if (!(c->if_valid && (pc >> 12) == c->if_pg)) return 0; page = c->if_host; }
+    else { page = ptr(c, pc & ~0xfffull, 4096); if (!page) return 0; }
+    unsigned off = (unsigned)(pc & 0xfff);
+    JBlk *b = &j->tab[((uint32_t)(pc >> 2) * 0x9E3779B1u) >> (32 - JB_BITS)];
+    uint32_t w0; memcpy(&w0, page + off, 4);
+    int valid = b->pc == pc && b->host == page && b->w0 == w0;
+    if (valid && b->n > 1 && memcmp(b->w, page + off, (size_t)b->n * 4)) valid = 0;
+    if (!valid) {
+        unsigned hi = ((uint32_t)(pc >> 2) * 0x9E3779B1u) >> 16;
+        if (++j->cnt[hi] < j->thr) return 0;
+        j->cnt[hi] = 0;
+        unsigned maxn = (4096 - off) / 4; if (maxn > JB_MAX) maxn = JB_MAX;
+        unsigned n = 0;
+        for (; n < maxn; n++) {
+            uint64_t q = pc + 4ull * n;
+            if (c->wb[(q >> 2) & 4095]) break;
+            if (c->cov) { uint64_t co = q - c->cov_base; if (co < c->cov_len && !(c->cov[co >> 5] & (1u << ((co >> 2) & 7)))) break; }
+            uint32_t w; memcpy(&w, page + off + 4 * n, 4);
+            int k = jit_class(c, w);
+            if (!k) break;
+            b->w[n] = w;
+            if (k == 2) { n++; break; }
+        }
+        b->pc = pc; b->host = page; b->n = n; b->w0 = w0;
+        if (n) j->built++; else j->dead++;
+    }
+    unsigned n = b->n;
+    if (!n || c->steps + n > limit) return 0;
+    if (c->mode == A64_MODE_SYSTEM) {
+        uint64_t now = a64_counter(c);
+        if ((c->cntv_ctl & 3) == 1 && c->cntv_cval > now && c->cntv_cval - now < n) return 0;
+        if ((c->cntp_ctl & 3) == 1 && c->cntp_cval > now && c->cntp_cval - now < n) return 0;
+        if ((c->el == 0 || !(c->daif & 2)) && a64_irq_asserted(c)) return 0;
+        if ((c->el == 0 || !(c->daif & 1)) && fiq_asserted(c)) return 0;
+        if (c->irq_line && (c->el == 0 || !(c->daif & 2))) return 0;
+    }
+    j->runs++;
+    for (unsigned k = 0; k < n; k++) {
+        uint64_t ppc = pc + 4ull * k;
+        c->pc_hist[c->pc_hist_i++ % A64_PC_HIST] = ppc;
+        uint64_t next = ppc + 4;
+        int r = exec(c, b->w[k], &next);
+        if (r < 0) return -1;
+        if (r == 0) c->pc = next;
+        c->steps++; j->ops++;
+        if (r || c->irq_line) break;
+    }
+    return 1;
+}
+
+
 static void wb_rebuild(A64 *c) {
     uint64_t l[] = { c->e6_pc ? 0xfffffff007ed1ca8ull : 0, c->nh_pc, c->nh_pc2, c->nh_pc3, c->cap_pc, c->hk_pc, c->wp_pc, c->wp_pc ? 0xfffffff0082e94dcull : 0, c->wp_pc ? 0xfffffff008075e48ull : 0, c->wp_pc ? 0xfffffff0082e9becull : 0,
         c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->pp_pc, c->tr_pc, c->snap_pc, c->hist_pc, c->ctr_pc };
     c->mw_any = (c->bh_hi && c->bh_n < 64) || (c->watch_hi && c->watch_n < 24) || (c->sw_hi && c->sw_n < 16) || (c->swb[0].hi && c->swb[0].n < 8) || (c->swb[1].hi && c->swb[1].n < 8);   /* 0.4.690: memory-watch recorders only while one can still record */
     memset(c->wb, 0, sizeof c->wb);
     for (unsigned k = 0; k < sizeof l / sizeof l[0]; k++) if (l[k]) c->wb[(l[k] >> 2) & 4095] = 1;
+    { JitSt *j = c->jit; if (j && j->tab && memcmp(j->wbsave, c->wb, sizeof c->wb)) { memcpy(j->wbsave, c->wb, sizeof c->wb); memset(j->tab, 0, ((size_t)1 << JB_BITS) * sizeof(JBlk)); } }   /* hook set changed: blocks may contain a hook pc */
 }
 
 int a64_run(A64 *c, uint64_t max_steps) {
@@ -1387,6 +1505,7 @@ int a64_run(A64 *c, uint64_t max_steps) {
     }
     uint64_t limit = c->steps + max_steps;
     while (!c->halted && c->steps < limit) {
+        { int jr = jit_try(c, limit); if (jr < 0) return -1; if (jr) continue; }
         if (step(c)) return -1;
         if (c->idle) return A64_RUN_IDLE;
     }

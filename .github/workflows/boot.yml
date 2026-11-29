@@ -21,6 +21,9 @@ on:
       nofb:
         description: "boot_args.Video baseAddr=0 (diagnostic: kernel without a framebuffer)"
         default: "false"
+      nojit:
+        description: "XN_NOJIT=1: disable the block cache (A/B)"
+        default: "false"
       sample:
         description: "PC sampling profile (1 sample / 100003 steps), prints top functions"
         default: "false"
@@ -63,6 +66,7 @@ jobs:
           set +e
           [ "${{ inputs.sample }}" = true ] && export XN_SAMPLE=1
           [ "${{ inputs.quiet }}" = true ] && export XN_QUIET=1
+          [ "${{ inputs.nojit }}" = true ] && export XN_NOJIT=1
           [ "${{ inputs.nofb }}" = true ] && export XN_NOFB=1
           [ -n "${{ inputs.hist_pc }}" ] && export XN_HIST_PC="${{ inputs.hist_pc }}"
           ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" > boot.log 2> boot.err
