@@ -15,6 +15,12 @@ on:
         description: "boot-args without -v (no pixel console rendering)"
         type: boolean
         default: false
+      hist_pc:
+        description: "XN_HIST_PC: hex virtual pc; prints entries by (lr, x1)"
+        default: ""
+      nofb:
+        description: "boot_args.Video baseAddr=0 (diagnostic: kernel without a framebuffer)"
+        default: "false"
       sample:
         description: "PC sampling profile (1 sample / 100003 steps), prints top functions"
         default: "false"
@@ -57,6 +63,8 @@ jobs:
           set +e
           [ "${{ inputs.sample }}" = true ] && export XN_SAMPLE=1
           [ "${{ inputs.quiet }}" = true ] && export XN_QUIET=1
+          [ "${{ inputs.nofb }}" = true ] && export XN_NOFB=1
+          [ -n "${{ inputs.hist_pc }}" ] && export XN_HIST_PC="${{ inputs.hist_pc }}"
           ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" > boot.log 2> boot.err
           if [ "${{ inputs.profile }}" = true ] && [ -f gmon.out ]; then echo "=== gprof flat profile ===" >> boot.err; gprof -b -p -z boot_cli gmon.out 2>/dev/null | head -45 >> boot.err; fi
           cat boot.err; wc -c boot.log
