@@ -333,6 +333,14 @@ static void sw_rec(A64 *c, uint64_t a, int sz, uint64_t v) {
     c->sw[k].pc = c->pc_hist[(c->pc_hist_i + A64_PC_HIST - 1) % A64_PC_HIST]; c->sw[k].addr = a; c->sw[k].val = v; c->sw[k].sz = (uint8_t)(1u << sz);
     if (k < 4) memcpy(c->sw_x[k], c->x, sizeof c->sw_x[k]);
 }
+
+/* fixed-size host loads/stores (a variable-size memcpy is a libc call through the PLT: it was ~15% of the run time) */
+static inline uint64_t jld(const uint8_t *p, unsigned sz) {
+    switch (sz) { case 0: return *p; case 1: { uint16_t v; memcpy(&v, p, 2); return v; } case 2: { uint32_t v; memcpy(&v, p, 4); return v; } default: { uint64_t v; memcpy(&v, p, 8); return v; } }
+}
+static inline void jst(uint8_t *p, unsigned sz, uint64_t v) {
+    switch (sz) { case 0: *p = (uint8_t)v; break; case 1: { uint16_t x = (uint16_t)v; memcpy(p, &x, 2); break; } case 2: { uint32_t x = (uint32_t)v; memcpy(p, &x, 4); break; } default: memcpy(p, &v, 8); break; }
+}
 static int ld(A64 *c, uint64_t a, int sz, uint64_t *out) {
     uint64_t va = a;
     if (MMU_ON(c)) {
@@ -347,8 +355,7 @@ static int ld(A64 *c, uint64_t a, int sz, uint64_t *out) {
     }
     uint8_t *p = ptr(c, a, 1u << sz);
     if (p) {
-        uint64_t v = 0;
-        memcpy(&v, p, 1u << sz);   /* host is little-endian */
+        uint64_t v = jld(p, (unsigned)sz);   /* host is little-endian */
         if (__builtin_expect(c->mw_any, 0)) watch_rec(c, a, sz, v, 0); acc_rec(c, va, sz, v, 0);
         *out = v;
         return 0;
@@ -379,7 +386,7 @@ static int st(A64 *c, uint64_t a, int sz, uint64_t v) {
     }
     uint8_t *p = ptr(c, a, 1u << sz);
     if (p) { if (c->vw_val && c->vw_n < 8 && ((sz == 3 && v == c->vw_val) || (sz == 2 && v == (c->vw_val & 0xFFFFFFFFull)))) { unsigned k = c->vw_n++; c->vw[k].pc = c->pc_hist[(c->pc_hist_i + A64_PC_HIST - 1) % A64_PC_HIST]; c->vw[k].va = va; c->vw[k].pa = a; c->vw[k].sz = (uint8_t)(1u << sz); c->vw[k].lr = c->x[30]; for (int q = 0; q < 4; q++) c->vw[k].x[q] = c->x[q]; }
-        if (__builtin_expect(c->mw_any, 0)) { sw_rec(c, a, sz, v); watch_rec(c, a, sz, v, 1); } acc_rec(c, va, sz, v, 1); memcpy(p, &v, 1u << sz); return 0; }
+        if (__builtin_expect(c->mw_any, 0)) { sw_rec(c, a, sz, v); watch_rec(c, a, sz, v, 1); } acc_rec(c, va, sz, v, 1); jst(p, (unsigned)sz, v); return 0; }
     const A64Dev *d = find_dev(c, a, 1u << sz);
     if (d && d->write) { d->write(d->ud, a - d->base, 1u << sz, v & ones(8u << sz)); return 0; }
     if (!c->xab_n++) { c->xab_pa = a; c->xab_w = 1; }
@@ -1566,7 +1573,7 @@ static int jit_try(A64 *c, uint64_t limit) {
     JBlk *b = &j->tab[((uint32_t)(pc >> 2) * 0x9E3779B1u) >> (32 - JB_BITS)];
     uint32_t w0; memcpy(&w0, page + off, 4);
     int valid = b->pc == pc && b->host == page && b->w0 == w0;
-    if (valid && b->n > 1 && memcmp(b->w, page + off, (size_t)b->n * 4)) valid = 0;
+    if (valid && b->n > 1) { const uint32_t *pw = (const uint32_t *)(const void *)(page + off); for (unsigned q = 1; q < b->n; q++) if (b->w[q] != pw[q]) { valid = 0; break; } }
     if (!valid) {
         unsigned hi = ((uint32_t)(pc >> 2) * 0x9E3779B1u) >> 16;
         if (++j->cnt[hi] < j->thr) return 0;
@@ -1662,9 +1669,9 @@ static int jit_try(A64 *c, uint64_t limit) {
             }
             uint8_t *p = jmem(c, addr, 1u << sz, o->a2 == 0);
             if (!p) goto gen;
-            if (o->a2 == 0) { uint64_t v = R(c, o->rd, false); memcpy(p, &v, 1u << sz); }
+            if (o->a2 == 0) { jst(p, sz, R(c, o->rd, false)); }
             else {
-                uint64_t v = 0; memcpy(&v, p, 1u << sz);
+                uint64_t v = jld(p, sz);
                 if (o->a2 == 2) v = (uint64_t)sx(v, 8 << sz); else if (o->a2 == 3) v = (uint64_t)sx(v, 8 << sz) & M32;
                 W(c, o->rd, v, false);
             }
@@ -1678,11 +1685,11 @@ static int jit_try(A64 *c, uint64_t limit) {
             uint8_t *p1 = jmem(c, addr, esz, !o->a2), *p2 = p1 ? jmem(c, addr + esz, esz, !o->a2) : NULL;
             if (!p2) goto gen;
             if (o->a2) {
-                uint64_t x1 = 0, x2 = 0; memcpy(&x1, p1, esz); memcpy(&x2, p2, esz);
+                uint64_t x1 = jld(p1, sz), x2 = jld(p2, sz);
                 if (o->a1 == 1) { x1 = (uint64_t)sx(x1, 32); x2 = (uint64_t)sx(x2, 32); }
                 W(c, o->rd, x1, false); W(c, (int)o->imm2, x2, false);
             } else {
-                uint64_t x1 = R(c, o->rd, false), x2 = R(c, (int)o->imm2, false); memcpy(p1, &x1, esz); memcpy(p2, &x2, esz);
+                uint64_t x1 = R(c, o->rd, false), x2 = R(c, (int)o->imm2, false); jst(p1, sz, x1); jst(p2, sz, x2);
             }
             if (o->a3 == 1) W(c, o->rn, base + o->imm, true); else if (o->a3 == 3) W(c, o->rn, addr, true);
             break;
