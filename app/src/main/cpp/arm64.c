@@ -342,14 +342,21 @@ static inline void jst(uint8_t *p, unsigned sz, uint64_t v) {
     switch (sz) { case 0: *p = (uint8_t)v; break; case 1: { uint16_t x = (uint16_t)v; memcpy(p, &x, 2); break; } case 2: { uint32_t x = (uint32_t)v; memcpy(p, &x, 4); break; } default: memcpy(p, &v, 8); break; }
 }
 
-/* 0.4.719: a guest store into a RAM page that holds compiled blocks invalidates every block (generation bump). Returns 1 if it did. */
+/* 0.4.720: a guest store into a RAM page that holds compiled blocks bumps that page's version (its blocks are re-validated against memory at their next entry). Returns 1 if the page held code. */
 static inline int jit_store_chk(A64 *c, const uint8_t *p, unsigned n) {
     if (__builtin_expect(c->jit_cp != NULL, 0)) {
-        size_t a = (size_t)(p - c->mem) >> 12, z = (size_t)(p + n - 1 - c->mem) >> 12; uint16_t g = (uint16_t)c->jit_gen;
-        if (c->jit_cp[a] == g || c->jit_cp[z] == g) { c->jit_gen++; c->jit_ver++; return 1; }
+        size_t a = (size_t)(p - c->mem) >> 12, z = (size_t)(p + n - 1 - c->mem) >> 12;
+        if (c->jit_cp[a] | c->jit_cp[z]) {
+            uint16_t v;
+            if (c->jit_cp[a]) { v = (uint16_t)(c->jit_cp[a] + 1); c->jit_cp[a] = v ? v : 1; }
+            if (z != a && c->jit_cp[z]) { v = (uint16_t)(c->jit_cp[z] + 1); c->jit_cp[z] = v ? v : 1; }
+            c->jit_smc++;
+            return 1;
+        }
     }
     return 0;
 }
+
 static int ld(A64 *c, uint64_t a, int sz, uint64_t *out) {
     uint64_t va = a;
     if (MMU_ON(c)) {
@@ -1403,7 +1410,7 @@ int a64_add_device(A64 *c, const A64Dev *d) {
 #define JB_BITS 14
 enum { K_GEN = 0, K_NOP, K_ADDI, K_ADDR, K_LOGI, K_LOGR, K_MOVW, K_ADR, K_BF, K_CSEL, K_LDST, K_LDP, K_B, K_BL, K_BCOND, K_CBZ, K_TBZ };
 typedef struct { uint8_t k, rd, rn, rm, sf, a1, a2, a3; uint64_t imm, imm2; } JOp;
-typedef struct JBlk { uint64_t pc; const uint8_t *host; uint32_t n, w0, gen; uint32_t w[JB_MAX]; uint16_t po[JB_MAX]; JOp op[JB_MAX]; uint64_t fpc, tp[2], nv[2]; uint8_t nl; struct JBlk *nx[2]; } JBlk;
+typedef struct JBlk { uint64_t pc; const uint8_t *host; uint32_t n, w0, gen; uint16_t pv, *cpp; uint32_t w[JB_MAX]; uint16_t po[JB_MAX]; JOp op[JB_MAX]; uint64_t fpc, tp[2], nv[2]; uint8_t nl; struct JBlk *nx[2]; } JBlk;
 typedef struct { JBlk *tab; uint16_t *cnt, *cp; unsigned thr; int off; uint8_t wbsave[4096]; uint64_t runs, ops, built, dead, chained, flushes; JBlk *lb; int ls; uint64_t lt, lsteps, lver; } JitSt;
 
 void a64_jit_free(A64 *c) { JitSt *j = c->jit; if (j) { free(j->tab); free(j->cnt); free(j->cp); free(j); c->jit = NULL; c->jit_cp = NULL; } }
@@ -1575,7 +1582,7 @@ static inline uint8_t *jmem(A64 *c, uint64_t va, unsigned n, int wr) {
 static inline int jit_run(A64 *c, JitSt *j, const JBlk *b) {
     const uint64_t pb = b->pc & ~0xfffull;
     const unsigned n = b->n;
-    const uint32_t g0 = c->jit_gen;
+    const uint32_t g0 = c->jit_smc;
     const bool slowmem = c->vw_val != 0;
     unsigned k = 0;
     j->runs++;
@@ -1681,7 +1688,7 @@ static inline int jit_run(A64 *c, JitSt *j, const JBlk *b) {
             if (r == 0) c->pc = next;
             c->steps++;
             if (r < 0) return -1;
-            if (r || c->irq_line || c->jit_gen != g0) JEXIT(1);
+            if (r || c->irq_line || c->jit_smc != g0) JEXIT(1);
             if (k + 1 == n) JEXIT(0);
             continue;
         }
@@ -1709,7 +1716,10 @@ static int jit_try(A64 *c, uint64_t limit) {
     JBlk *b = &j->tab[((uint32_t)(pc >> 2) * 0x9E3779B1u) >> (32 - JB_BITS)];
     int valid = b->pc == pc && b->host == page && b->w0 == pw[off >> 2];
     if (valid && b->n > 1) { for (unsigned q = 1; q < b->n; q++) if (b->w[q] != pw[b->po[q] >> 2]) { valid = 0; break; } }
-    if (valid && b->gen != c->jit_gen) { b->gen = c->jit_gen; j->cp[(size_t)(page - c->mem) >> 12] = (uint16_t)c->jit_gen; j->flushes++; }   /* generation moved on but the words are unchanged: keep the block */
+    if (valid && (b->gen != c->jit_gen || b->pv != *b->cpp)) {   /* the page was written or an IC happened, but the words are unchanged: keep the block */
+        uint16_t *cpp = &j->cp[(size_t)(page - c->mem) >> 12]; if (!*cpp) *cpp = 1;
+        b->gen = c->jit_gen; b->cpp = cpp; b->pv = *cpp; j->flushes++;
+    }
     if (!valid) {
         unsigned hi = ((uint32_t)(pc >> 2) * 0x9E3779B1u) >> 16;
         if (++j->cnt[hi] < j->thr) return 0;
@@ -1736,10 +1746,10 @@ static int jit_try(A64 *c, uint64_t limit) {
             if (coff >= 4096) break;
         }
         b->pc = pc; b->host = page; b->n = n; b->w0 = pw[off >> 2]; b->gen = c->jit_gen;
+        { uint16_t *cpp = &j->cp[(size_t)(page - c->mem) >> 12]; if (!*cpp) *cpp = 1; b->cpp = cpp; b->pv = *cpp; }
         b->nx[0] = b->nx[1] = NULL; b->nl = 0; b->fpc = np; b->tp[0] = b->tp[1] = 0;
         if (n) {
             j->built++;
-            j->cp[(size_t)(page - c->mem) >> 12] = (uint16_t)c->jit_gen;
             const JOp *lo = &b->op[n - 1];
             if (term) {
                 switch (lo->k) {
@@ -1774,7 +1784,7 @@ static int jit_try(A64 *c, uint64_t limit) {
         int sl = ((b->nl & 1) && tgt == b->tp[0]) ? 0 : (((b->nl & 2) && tgt == b->tp[1]) ? 1 : -1);
         if (sl < 0) return 1;
         JBlk *nb = b->nx[sl];
-        if (nb && b->nv[sl] == c->jit_ver && nb->pc == tgt && nb->gen == c->jit_gen && nb->n && nb->n <= budget) { b = nb; j->chained++; continue; }
+        if (nb && nb->n && b->nv[sl] == c->jit_ver && nb->pc == tgt && nb->gen == c->jit_gen && nb->pv == *nb->cpp && nb->n <= budget) { b = nb; j->chained++; continue; }
         j->lb = b; j->ls = sl; j->lt = tgt; j->lsteps = c->steps; j->lver = c->jit_ver;
         return 1;
     }
