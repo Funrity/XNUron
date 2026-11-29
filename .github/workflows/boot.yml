@@ -27,6 +27,9 @@ on:
       sample:
         description: "PC sampling profile (1 sample / 100003 steps), prints top functions"
         default: "false"
+      perf:
+        description: "perf record of the run (function and hottest instructions), appended to boot.err"
+        default: "false"
       profile:
         description: "gprof build (-pg), appends the flat profile to boot.err"
         default: "false"
@@ -46,8 +49,8 @@ jobs:
       - name: Build the headless runner (same C sources as the APK)
         run: |
           C=app/src/main/cpp; LZ=$C/lzfse
-          PG=''; [ "${{ inputs.profile }}" = true ] && PG=-pg
-          LTO=-flto; [ -n "$PG" ] && LTO=
+          PG=''; [ "${{ inputs.profile }}" = true ] && PG=-pg; [ "${{ inputs.perf }}" = true ] && PG='-g -fno-omit-frame-pointer'
+          LTO=-flto; [ "${{ inputs.profile }}" = true ] && LTO=
           gcc -O3 $LTO -w $PG -I$C -o boot_cli tools/boot_cli.c $C/attempt.c $C/macho.c $C/machine.c $C/arm64.c $C/inspect.c $C/img4.c $C/zipinfo.c \
             $LZ/lzfse_decode.c $LZ/lzfse_decode_base.c $LZ/lzfse_fse.c $LZ/lzvn_decode_base.c -lm -lz -lpthread
       - name: IPSW cache (only to save download time; the file comes from Apple's public server)
@@ -69,7 +72,14 @@ jobs:
           [ "${{ inputs.nojit }}" = true ] && export XN_NOJIT=1
           [ "${{ inputs.nofb }}" = true ] && export XN_NOFB=1
           [ -n "${{ inputs.hist_pc }}" ] && export XN_HIST_PC="${{ inputs.hist_pc }}"
+          if [ "${{ inputs.perf }}" = true ]; then
+            sudo apt-get install -y linux-tools-generic linux-cloud-tools-generic >/dev/null 2>&1; PERF=$(ls /usr/lib/linux-tools/*/perf | head -1); sudo sysctl -w kernel.perf_event_paranoid=-1 >/dev/null
+            $PERF record -F 499 -o perf.data ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" > boot.log 2> boot.err
+            { echo "=== perf report (functions) ==="; $PERF report -i perf.data --stdio --no-children 2>&1 | grep -v '^#' | head -25
+              echo "=== perf annotate a64_run: hottest instructions ==="; $PERF annotate -i perf.data --stdio -s a64_run 2>&1 | grep -E '^ +[0-9]+\.[0-9]+ ' | sort -rn | head -50; } >> boot.err
+          else
           ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" > boot.log 2> boot.err
+          fi
           if [ "${{ inputs.profile }}" = true ] && [ -f gmon.out ]; then echo "=== gprof flat profile ===" >> boot.err; gprof -b -p -z boot_cli gmon.out 2>/dev/null | head -45 >> boot.err; fi
           cat boot.err; wc -c boot.log
       - name: "IPSW report (read-only; names, sizes, KBAG presence)"
