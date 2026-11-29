@@ -150,6 +150,17 @@ int main(int argc, char **argv) {
     CHECK(a64m_run(m, 1000, false) == A64M_IDLE, "WFI with no wake source reports idle");
     a64m_destroy(m);
 
+
+    /* 0.4.719: a hot loop patches its own first instruction with a plain store (no IC): the block cache must notice (code-page write tracking) */
+    m = a64m_create_system(1u << 20);
+    uint32_t smc[] = { 0xD2800000u, 0xD2801903u, 0xD2800C84u, 0x10000066u, 0x52810005u, 0x72A22005u,
+                       0x91000400u, 0xF1000463u, 0xEB04007Fu, 0x54000041u, 0xB90000C5u,
+                       0xB5000003u | (((uint32_t)-5 & 0x7FFFFu) << 5), 0x14000000u };
+    a64m_load_raw(m, (uint8_t *)smc, sizeof smc, 0);
+    a64m_run(m, 5000, false);
+    CHECK(a64m_cpu(m)->x[0] == 300, "self-modifying hot loop: 100 x add #1 then 100 x add #2 = 300");
+    a64m_destroy(m);
+
     printf(fails ? "\n%d FAILED\n" : "\nALL PASSED\n", fails);
     return fails != 0;
 }

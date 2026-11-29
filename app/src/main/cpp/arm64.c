@@ -163,7 +163,7 @@ static int abort_data(A64 *c, uint64_t addr, bool wr, unsigned fsc) {
 static uint8_t *ptr(A64 *c, uint64_t a, uint64_t n);
 #define MMU_ON(c) ((c)->mode == A64_MODE_SYSTEM && ((c)->sctlr_el1 & 1))
 
-static void tlb_flush(A64 *c) { c->pf_flush++; memset(c->tlb_tag, 0, sizeof c->tlb_tag); c->if_valid = false; }
+static void tlb_flush(A64 *c) { c->pf_flush++; c->jit_ver++; memset(c->tlb_tag, 0, sizeof c->tlb_tag); c->if_valid = false; }
 
 __attribute__((noinline)) static int walk(A64 *c, uint64_t va, uint64_t *pa, bool update, uint8_t *ro) {
     uint64_t tcr = c->tcr_el1;
@@ -341,6 +341,15 @@ static inline uint64_t jld(const uint8_t *p, unsigned sz) {
 static inline void jst(uint8_t *p, unsigned sz, uint64_t v) {
     switch (sz) { case 0: *p = (uint8_t)v; break; case 1: { uint16_t x = (uint16_t)v; memcpy(p, &x, 2); break; } case 2: { uint32_t x = (uint32_t)v; memcpy(p, &x, 4); break; } default: memcpy(p, &v, 8); break; }
 }
+
+/* 0.4.719: a guest store into a RAM page that holds compiled blocks invalidates every block (generation bump). Returns 1 if it did. */
+static inline int jit_store_chk(A64 *c, const uint8_t *p, unsigned n) {
+    if (__builtin_expect(c->jit_cp != NULL, 0)) {
+        size_t a = (size_t)(p - c->mem) >> 12, z = (size_t)(p + n - 1 - c->mem) >> 12; uint16_t g = (uint16_t)c->jit_gen;
+        if (c->jit_cp[a] == g || c->jit_cp[z] == g) { c->jit_gen++; c->jit_ver++; return 1; }
+    }
+    return 0;
+}
 static int ld(A64 *c, uint64_t a, int sz, uint64_t *out) {
     uint64_t va = a;
     if (MMU_ON(c)) {
@@ -386,7 +395,7 @@ static int st(A64 *c, uint64_t a, int sz, uint64_t v) {
     }
     uint8_t *p = ptr(c, a, 1u << sz);
     if (p) { if (c->vw_val && c->vw_n < 8 && ((sz == 3 && v == c->vw_val) || (sz == 2 && v == (c->vw_val & 0xFFFFFFFFull)))) { unsigned k = c->vw_n++; c->vw[k].pc = c->pc_hist[(c->pc_hist_i + A64_PC_HIST - 1) % A64_PC_HIST]; c->vw[k].va = va; c->vw[k].pa = a; c->vw[k].sz = (uint8_t)(1u << sz); c->vw[k].lr = c->x[30]; for (int q = 0; q < 4; q++) c->vw[k].x[q] = c->x[q]; }
-        if (__builtin_expect(c->mw_any, 0)) { sw_rec(c, a, sz, v); watch_rec(c, a, sz, v, 1); } acc_rec(c, va, sz, v, 1); jst(p, (unsigned)sz, v); return 0; }
+        if (__builtin_expect(c->mw_any, 0)) { sw_rec(c, a, sz, v); watch_rec(c, a, sz, v, 1); } acc_rec(c, va, sz, v, 1); jit_store_chk(c, p, 1u << sz); jst(p, (unsigned)sz, v); return 0; }
     const A64Dev *d = find_dev(c, a, 1u << sz);
     if (d && d->write) { d->write(d->ud, a - d->base, 1u << sz, v & ones(8u << sz)); return 0; }
     if (!c->xab_n++) { c->xab_pa = a; c->xab_w = 1; }
@@ -882,6 +891,7 @@ static int exec_sys(A64 *c, uint32_t i, uint64_t *next) {
             return 0;
         }
         if (scrn == 8) tlb_flush(c);
+        if (scrn == 7 && scrm == 5) { c->jit_gen++; c->jit_ver++; }   /* IC IALLU / IC IVAU: compiled blocks are dropped */
         return 0;
     }
     if ((i & 0xFFE00000u) == 0xD5200000u && (i & 0x00100000u) == 0) return undef(c, i); /* SYSL */
@@ -1393,10 +1403,10 @@ int a64_add_device(A64 *c, const A64Dev *d) {
 #define JB_BITS 14
 enum { K_GEN = 0, K_NOP, K_ADDI, K_ADDR, K_LOGI, K_LOGR, K_MOVW, K_ADR, K_BF, K_CSEL, K_LDST, K_LDP, K_B, K_BL, K_BCOND, K_CBZ, K_TBZ };
 typedef struct { uint8_t k, rd, rn, rm, sf, a1, a2, a3; uint64_t imm, imm2; } JOp;
-typedef struct { uint64_t pc; const uint8_t *host; uint32_t n, w0; uint32_t w[JB_MAX]; JOp op[JB_MAX]; } JBlk;
-typedef struct { JBlk *tab; uint16_t *cnt; unsigned thr; int off; uint8_t wbsave[4096]; uint64_t runs, ops, built, dead; } JitSt;
+typedef struct JBlk { uint64_t pc; const uint8_t *host; uint32_t n, w0, gen; uint32_t w[JB_MAX]; uint16_t po[JB_MAX]; JOp op[JB_MAX]; uint64_t fpc, tp[2], nv[2]; uint8_t nl; struct JBlk *nx[2]; } JBlk;
+typedef struct { JBlk *tab; uint16_t *cnt, *cp; unsigned thr; int off; uint8_t wbsave[4096]; uint64_t runs, ops, built, dead, chained, flushes; JBlk *lb; int ls; uint64_t lt, lsteps, lver; } JitSt;
 
-void a64_jit_free(A64 *c) { JitSt *j = c->jit; if (j) { free(j->tab); free(j->cnt); free(j); c->jit = NULL; } }
+void a64_jit_free(A64 *c) { JitSt *j = c->jit; if (j) { free(j->tab); free(j->cnt); free(j->cp); free(j); c->jit = NULL; c->jit_cp = NULL; } }
 void a64_jit_stats(const A64 *c, uint64_t *runs, uint64_t *ops, uint64_t *built, uint64_t *dead) {
     const JitSt *j = c->jit; *runs = j ? j->runs : 0; *ops = j ? j->ops : 0; *built = j ? j->built : 0; *dead = j ? j->dead : 0;
 }
@@ -1408,7 +1418,7 @@ static JitSt *jit_get(A64 *c) {
     const char *t = getenv("XN_JIT_THR");
     j->thr = t ? (unsigned)strtoul(t, 0, 10) : 24; if (!j->thr) j->thr = 1;
     j->off = getenv("XN_NOJIT") != NULL;
-    if (!j->off) { j->tab = calloc((size_t)1 << JB_BITS, sizeof(JBlk)); j->cnt = calloc((size_t)1 << 16, sizeof(uint16_t)); if (!j->tab || !j->cnt) j->off = 1; }
+    if (!j->off) { j->tab = calloc((size_t)1 << JB_BITS, sizeof(JBlk)); j->cnt = calloc((size_t)1 << 16, sizeof(uint16_t)); j->cp = calloc((c->size >> 12) + 2, sizeof(uint16_t)); if (!j->tab || !j->cnt || !j->cp) j->off = 1; else { c->jit_gen = 1; c->jit_cp = j->cp; } }
     c->jit = j;
     return j;
 }
@@ -1560,57 +1570,20 @@ static inline uint8_t *jmem(A64 *c, uint64_t va, unsigned n, int wr) {
     }
     return c->mem + o;
 }
-static int jit_try(A64 *c, uint64_t limit) {
-    JitSt *j = c->jit ? c->jit : jit_get(c);
-    if (!j || j->off) return 0;
-    if (c->tr_on | c->aw_val | (c->ct_arm_pc != 0) | (c->e6_arm & !c->e6_n)) return 0;
-    uint64_t pc = c->pc;
-    if (pc & 3) return 0;
-    const uint8_t *page;
-    if (MMU_ON(c)) { if (!(c->if_valid && (pc >> 12) == c->if_pg)) return 0; page = c->if_host; }
-    else { page = ptr(c, pc & ~0xfffull, 4096); if (!page) return 0; }
-    unsigned off = (unsigned)(pc & 0xfff);
-    JBlk *b = &j->tab[((uint32_t)(pc >> 2) * 0x9E3779B1u) >> (32 - JB_BITS)];
-    uint32_t w0; memcpy(&w0, page + off, 4);
-    int valid = b->pc == pc && b->host == page && b->w0 == w0;
-    if (valid && b->n > 1) { const uint32_t *pw = (const uint32_t *)(const void *)(page + off); for (unsigned q = 1; q < b->n; q++) if (b->w[q] != pw[q]) { valid = 0; break; } }
-    if (!valid) {
-        unsigned hi = ((uint32_t)(pc >> 2) * 0x9E3779B1u) >> 16;
-        if (++j->cnt[hi] < j->thr) return 0;
-        j->cnt[hi] = 0;
-        unsigned maxn = (4096 - off) / 4; if (maxn > JB_MAX) maxn = JB_MAX;
-        unsigned n = 0;
-        for (; n < maxn; n++) {
-            uint64_t q = pc + 4ull * n;
-            if (c->wb[(q >> 2) & 4095]) break;
-            if (c->cov) { uint64_t co = q - c->cov_base; if (co < c->cov_len && !(c->cov[co >> 5] & (1u << ((co >> 2) & 7)))) break; }
-            uint32_t w; memcpy(&w, page + off + 4 * n, 4);
-            int k = jit_class(c, w);
-            if (!k) break;
-            b->w[n] = w; jit_decode(w, q, &b->op[n]);
-            if (k == 2) { n++; break; }
-        }
-        b->pc = pc; b->host = page; b->n = n; b->w0 = w0;
-        if (n) j->built++; else j->dead++;
-    }
-    unsigned n = b->n;
-    if (!n || c->steps + n > limit) return 0;
-    if (c->mode == A64_MODE_SYSTEM) {
-        uint64_t now = a64_counter(c);
-        if ((c->cntv_ctl & 3) == 1 && c->cntv_cval > now && c->cntv_cval - now < n) return 0;
-        if ((c->cntp_ctl & 3) == 1 && c->cntp_cval > now && c->cntp_cval - now < n) return 0;
-        if ((c->el == 0 || !(c->daif & 2)) && a64_irq_asserted(c)) return 0;
-        if ((c->el == 0 || !(c->daif & 1)) && fiq_asserted(c)) return 0;
-        if (c->irq_line && (c->el == 0 || !(c->daif & 2))) return 0;
-    }
-    j->runs++;
+/* runs one block; 0 = completed (c->pc = successor), 1 = stopped early (exception, irq, code write: c->pc already correct), -1 fatal */
+#define JEXIT(code) do { j->ops += k + 1; return (code); } while (0)
+static inline int jit_run(A64 *c, JitSt *j, const JBlk *b) {
+    const uint64_t pb = b->pc & ~0xfffull;
+    const unsigned n = b->n;
+    const uint32_t g0 = c->jit_gen;
     const bool slowmem = c->vw_val != 0;
     unsigned k = 0;
+    j->runs++;
     for (; k < n; k++) {
         const JOp *o = &b->op[k];
-        uint64_t ppc = pc + 4ull * k;
+        uint64_t ppc = pb + b->po[k];
         c->pc_hist[c->pc_hist_i++ % A64_PC_HIST] = ppc;
-        const bool sf = o->sf;
+        const bool sf = o->sf; bool smc = false;
         switch (o->k) {
         case K_NOP: break;
         case K_ADR: W(c, o->rd, o->imm, false); break;
@@ -1669,7 +1642,7 @@ static int jit_try(A64 *c, uint64_t limit) {
             }
             uint8_t *p = jmem(c, addr, 1u << sz, o->a2 == 0);
             if (!p) goto gen;
-            if (o->a2 == 0) { jst(p, sz, R(c, o->rd, false)); }
+            if (o->a2 == 0) { smc = jit_store_chk(c, p, 1u << sz); jst(p, sz, R(c, o->rd, false)); }
             else {
                 uint64_t v = jld(p, sz);
                 if (o->a2 == 2) v = (uint64_t)sx(v, 8 << sz); else if (o->a2 == 3) v = (uint64_t)sx(v, 8 << sz) & M32;
@@ -1689,16 +1662,16 @@ static int jit_try(A64 *c, uint64_t limit) {
                 if (o->a1 == 1) { x1 = (uint64_t)sx(x1, 32); x2 = (uint64_t)sx(x2, 32); }
                 W(c, o->rd, x1, false); W(c, (int)o->imm2, x2, false);
             } else {
-                uint64_t x1 = R(c, o->rd, false), x2 = R(c, (int)o->imm2, false); jst(p1, sz, x1); jst(p2, sz, x2);
+                uint64_t x1 = R(c, o->rd, false), x2 = R(c, (int)o->imm2, false); smc = jit_store_chk(c, p1, esz) | jit_store_chk(c, p2, esz); jst(p1, sz, x1); jst(p2, sz, x2);
             }
             if (o->a3 == 1) W(c, o->rn, base + o->imm, true); else if (o->a3 == 3) W(c, o->rn, addr, true);
             break;
         }
-        case K_B: c->pc = o->imm; c->steps++; j->ops++; return 1;
-        case K_BL: c->x[30] = ppc + 4; c->pc = o->imm; c->steps++; j->ops++; return 1;
-        case K_BCOND: c->pc = cond(c, o->a1) ? o->imm : ppc + 4; c->steps++; j->ops++; return 1;
-        case K_CBZ: { uint64_t v = R(c, o->rd, false); if (!sf) v &= M32; c->pc = ((v == 0) != (bool)o->a1) ? o->imm : ppc + 4; c->steps++; j->ops++; return 1; }
-        case K_TBZ: { bool set = (R(c, o->rd, false) >> o->a2) & 1; c->pc = (set == (bool)o->a1) ? o->imm : ppc + 4; c->steps++; j->ops++; return 1; }
+        case K_B: if (o->a1) break; c->pc = o->imm; c->steps++; JEXIT(0);
+        case K_BL: c->x[30] = ppc + 4; if (o->a1) break; c->pc = o->imm; c->steps++; JEXIT(0);
+        case K_BCOND: c->pc = cond(c, o->a1) ? o->imm : ppc + 4; c->steps++; JEXIT(0);
+        case K_CBZ: { uint64_t v = R(c, o->rd, false); if (!sf) v &= M32; c->pc = ((v == 0) != (bool)o->a1) ? o->imm : ppc + 4; c->steps++; JEXIT(0); }
+        case K_TBZ: { bool set = (R(c, o->rd, false) >> o->a2) & 1; c->pc = (set == (bool)o->a1) ? o->imm : ppc + 4; c->steps++; JEXIT(0); }
         default:
         gen: {
             c->pc = ppc;
@@ -1706,18 +1679,106 @@ static int jit_try(A64 *c, uint64_t limit) {
             int r = exec(c, b->w[k], &next);
             if (r < 0) return -1;
             if (r == 0) c->pc = next;
-            c->steps++; j->ops++;
-            if (r || c->irq_line || k + 1 == n) return 1;
+            c->steps++;
+            if (r < 0) return -1;
+            if (r || c->irq_line || c->jit_gen != g0) JEXIT(1);
+            if (k + 1 == n) JEXIT(0);
             continue;
         }
         }
-        c->steps++; j->ops++;
+        c->steps++;
+        if (smc) { c->pc = ppc + 4; JEXIT(1); }
     }
-    c->pc = pc + 4ull * n;
-    return 1;
+    j->ops += n;
+    c->pc = b->fpc;
+    return 0;
 }
+#undef JEXIT
 
-
+static int jit_try(A64 *c, uint64_t limit) {
+    JitSt *j = c->jit ? c->jit : jit_get(c);
+    if (!j || j->off) return 0;
+    if (c->tr_on | c->aw_val | (c->ct_arm_pc != 0) | (c->e6_arm & !c->e6_n)) return 0;
+    uint64_t pc = c->pc;
+    if (pc & 3) return 0;
+    const uint8_t *page;
+    if (MMU_ON(c)) { if (!(c->if_valid && (pc >> 12) == c->if_pg)) return 0; page = c->if_host; }
+    else { page = ptr(c, pc & ~0xfffull, 4096); if (!page) return 0; }
+    const uint32_t *pw = (const uint32_t *)(const void *)page;
+    unsigned off = (unsigned)(pc & 0xfff);
+    JBlk *b = &j->tab[((uint32_t)(pc >> 2) * 0x9E3779B1u) >> (32 - JB_BITS)];
+    int valid = b->pc == pc && b->host == page && b->w0 == pw[off >> 2];
+    if (valid && b->n > 1) { for (unsigned q = 1; q < b->n; q++) if (b->w[q] != pw[b->po[q] >> 2]) { valid = 0; break; } }
+    if (valid && b->gen != c->jit_gen) { b->gen = c->jit_gen; j->cp[(size_t)(page - c->mem) >> 12] = (uint16_t)c->jit_gen; j->flushes++; }   /* generation moved on but the words are unchanged: keep the block */
+    if (!valid) {
+        unsigned hi = ((uint32_t)(pc >> 2) * 0x9E3779B1u) >> 16;
+        if (++j->cnt[hi] < j->thr) return 0;
+        j->cnt[hi] = 0;
+        const uint64_t pb = pc & ~0xfffull;
+        unsigned n = 0, coff = off; uint64_t np = pc; int term = 0;
+        while (n < JB_MAX) {
+            uint64_t q = pb + coff;
+            np = q;
+            if (c->wb[(q >> 2) & 4095]) break;
+            if (c->cov) { uint64_t co = q - c->cov_base; if (co < c->cov_len && !(c->cov[co >> 5] & (1u << ((co >> 2) & 7)))) break; }
+            uint32_t w = pw[coff >> 2];
+            int k = jit_class(c, w);
+            if (!k) break;
+            { int dup = 0; for (unsigned t = 0; t < n; t++) if (b->po[t] == coff) dup = 1; if (dup) break; }
+            b->w[n] = w; b->po[n] = (uint16_t)coff; jit_decode(w, q, &b->op[n]);
+            JOp *o = &b->op[n++];
+            np = q + 4;
+            if (k == 2) {
+                if ((o->k == K_B || o->k == K_BL) && n < JB_MAX && (o->imm >> 12) == (q >> 12) && !(o->imm & 3)) { o->a1 = 1; np = o->imm; coff = (unsigned)(o->imm & 0xfff); continue; }   /* stitch: the block goes on at the branch target */
+                term = 1; break;
+            }
+            coff += 4;
+            if (coff >= 4096) break;
+        }
+        b->pc = pc; b->host = page; b->n = n; b->w0 = pw[off >> 2]; b->gen = c->jit_gen;
+        b->nx[0] = b->nx[1] = NULL; b->nl = 0; b->fpc = np; b->tp[0] = b->tp[1] = 0;
+        if (n) {
+            j->built++;
+            j->cp[(size_t)(page - c->mem) >> 12] = (uint16_t)c->jit_gen;
+            const JOp *lo = &b->op[n - 1];
+            if (term) {
+                switch (lo->k) {
+                case K_B: case K_BL: b->nl = 1; b->tp[0] = lo->imm; break;
+                case K_BCOND: case K_CBZ: case K_TBZ: b->nl = 3; b->tp[0] = lo->imm; b->tp[1] = b->pc & ~0xfffull; b->tp[1] += b->po[n - 1] + 4ull; break;
+                default: break;
+                }
+            } else { b->nl = 2; b->tp[1] = np; }
+        } else j->dead++;
+    }
+    unsigned n = b->n;
+    if (!n) return 0;
+    if (j->lb) {   /* the previous block ended at exactly this pc: remember the direct link */
+        if (j->lsteps == c->steps && j->lt == pc && j->lver == c->jit_ver) { j->lb->nx[j->ls] = b; j->lb->nv[j->ls] = c->jit_ver; }
+        j->lb = NULL;
+    }
+    uint64_t budget = limit - c->steps;
+    if (c->mode == A64_MODE_SYSTEM) {
+        uint64_t now = a64_counter(c);
+        if ((c->cntv_ctl & 3) == 1 && c->cntv_cval > now && c->cntv_cval - now < budget) budget = c->cntv_cval - now;
+        if ((c->cntp_ctl & 3) == 1 && c->cntp_cval > now && c->cntp_cval - now < budget) budget = c->cntp_cval - now;
+        if ((c->el == 0 || !(c->daif & 2)) && a64_irq_asserted(c)) return 0;
+        if ((c->el == 0 || !(c->daif & 1)) && fiq_asserted(c)) return 0;
+        if (c->irq_line && (c->el == 0 || !(c->daif & 2))) return 0;
+    }
+    if (n > budget) return 0;
+    for (;;) {
+        int r = jit_run(c, j, b);
+        if (r) return r < 0 ? -1 : 1;
+        budget -= b->n;
+        uint64_t tgt = c->pc;
+        int sl = ((b->nl & 1) && tgt == b->tp[0]) ? 0 : (((b->nl & 2) && tgt == b->tp[1]) ? 1 : -1);
+        if (sl < 0) return 1;
+        JBlk *nb = b->nx[sl];
+        if (nb && b->nv[sl] == c->jit_ver && nb->pc == tgt && nb->gen == c->jit_gen && nb->n && nb->n <= budget) { b = nb; j->chained++; continue; }
+        j->lb = b; j->ls = sl; j->lt = tgt; j->lsteps = c->steps; j->lver = c->jit_ver;
+        return 1;
+    }
+}
 static void wb_rebuild(A64 *c) {
     uint64_t l[] = { c->e6_pc ? 0xfffffff007ed1ca8ull : 0, c->nh_pc, c->nh_pc2, c->nh_pc3, c->cap_pc, c->hk_pc, c->wp_pc, c->wp_pc ? 0xfffffff0082e94dcull : 0, c->wp_pc ? 0xfffffff008075e48ull : 0, c->wp_pc ? 0xfffffff0082e9becull : 0,
         c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->pp_pc, c->tr_pc, c->snap_pc, c->hist_pc, c->ctr_pc };

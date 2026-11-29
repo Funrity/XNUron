@@ -143,6 +143,9 @@ typedef struct {
     /* 0.4.79 diagnostic: strings passed (x1/x2) to calls that look like DeviceTree property names but are not in the DeviceTree */
     int nm_on; uint32_t nm_dth[16384]; uint32_t nm_evh[8192]; uint64_t nm_seenp[4096]; unsigned nm_n, nm_calls; char nm[256][40]; uint64_t nm_pc[256];
     A64UnimplSvc on_unimpl_svc;
+    uint32_t jit_gen;        /* 0.4.719 code generation: bumped by a guest store into a page holding compiled blocks, and by IC */
+    uint64_t jit_ver;        /* bumped by every TLB flush (translation may have changed) and every generation bump: chain links carry it */
+    uint16_t *jit_cp;        /* per 4 KiB RAM page: generation in which a block was last built from it */
     void *jit;               /* 0.4.712 block cache (arm64.c, lazily allocated, freed by a64_jit_free) */
 } A64;
 
