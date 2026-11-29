@@ -27,6 +27,9 @@ on:
       sample:
         description: "PC sampling profile (1 sample / 100003 steps), prints top functions"
         default: "false"
+      ab:
+        description: "same-job A/B: first run with XN_NOJIT=1 (only its [prof] line is kept), then the normal run"
+        default: "false"
       perf:
         description: "perf record of the run (function and hottest instructions), appended to boot.err"
         default: "false"
@@ -72,6 +75,9 @@ jobs:
           [ "${{ inputs.nojit }}" = true ] && export XN_NOJIT=1
           [ "${{ inputs.nofb }}" = true ] && export XN_NOFB=1
           [ -n "${{ inputs.hist_pc }}" ] && export XN_HIST_PC="${{ inputs.hist_pc }}"
+          if [ "${{ inputs.ab }}" = true ]; then
+            XN_NOJIT=1 ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" 2>&1 >/dev/null | grep -a "^\[prof\] total" | sed 's/^/[ab-nojit] /' > ab.txt || true
+          fi
           if [ "${{ inputs.perf }}" = true ]; then
             sudo apt-get install -y linux-tools-common linux-tools-$(uname -r) linux-tools-generic >/dev/null 2>&1 || sudo apt-get install -y linux-tools-generic >/dev/null 2>&1; PERF=$(find /usr/lib /usr/bin /usr/sbin -name perf -type f 2>/dev/null | grep -v '/perf/' | head -1); echo "perf: $PERF"; [ -n "$PERF" ] || PERF=true; sudo sysctl -w kernel.perf_event_paranoid=-1 >/dev/null
             $PERF record -F 499 -o perf.data ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" > boot.log 2> boot.err
@@ -80,6 +86,7 @@ jobs:
           else
           ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" > boot.log 2> boot.err
           fi
+          [ -s ab.txt ] && cat ab.txt >> boot.err || true
           if [ "${{ inputs.profile }}" = true ] && [ -f gmon.out ]; then echo "=== gprof flat profile ===" >> boot.err; gprof -b -p -z boot_cli gmon.out 2>/dev/null | head -45 >> boot.err; fi
           cat boot.err; wc -c boot.log
       - name: "IPSW report (read-only; names, sizes, KBAG presence)"
