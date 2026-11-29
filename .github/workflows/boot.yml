@@ -11,6 +11,9 @@ on:
       max_msteps:
         description: "Step limit, millions"
         default: "4000"
+      sample:
+        description: "PC sampling profile (1 sample / 1009 steps), prints top functions"
+        default: "false"
       profile:
         description: "gprof build (-pg), appends the flat profile to boot.err"
         default: "false"
@@ -48,6 +51,7 @@ jobs:
       - name: Run
         run: |
           set +e
+          [ "${{ inputs.sample }}" = true ] && export XN_SAMPLE=1
           ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" > boot.log 2> boot.err
           if [ "${{ inputs.profile }}" = true ] && [ -f gmon.out ]; then echo "=== gprof flat profile ===" >> boot.err; gprof -b -p -z boot_cli gmon.out 2>/dev/null | head -45 >> boot.err; fi
           cat boot.err; wc -c boot.log
