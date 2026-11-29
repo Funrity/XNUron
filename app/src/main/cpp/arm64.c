@@ -1546,6 +1546,11 @@ static inline uint8_t *jmem(A64 *c, uint64_t va, unsigned n, int wr) {
     if (pa < c->base) return NULL;
     uint64_t o = pa - c->base;
     if (o > c->size || n > c->size - o) return NULL;
+    if (__builtin_expect(c->mw_any, 0)) {   /* memory-watch diagnostics are range based: only accesses touching a watched physical range take the slow path */
+        uint64_t e = pa + n;
+        if ((c->bh_hi && pa < c->bh_hi && e > c->bh_lo) || (c->watch_hi && pa < c->watch_hi && e > c->watch_lo) || (c->sw_hi && pa < c->sw_hi && e > c->sw_lo)
+            || (c->swb[0].hi && pa < c->swb[0].hi && e > c->swb[0].lo) || (c->swb[1].hi && pa < c->swb[1].hi && e > c->swb[1].lo)) return NULL;
+    }
     return c->mem + o;
 }
 static int jit_try(A64 *c, uint64_t limit) {
@@ -1592,7 +1597,7 @@ static int jit_try(A64 *c, uint64_t limit) {
         if (c->irq_line && (c->el == 0 || !(c->daif & 2))) return 0;
     }
     j->runs++;
-    const bool slowmem = c->mw_any || c->vw_val != 0;
+    const bool slowmem = c->vw_val != 0;
     unsigned k = 0;
     for (; k < n; k++) {
         const JOp *o = &b->op[k];
