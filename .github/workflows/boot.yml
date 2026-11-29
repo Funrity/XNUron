@@ -76,7 +76,7 @@ jobs:
             sudo apt-get install -y linux-tools-common linux-tools-$(uname -r) linux-tools-generic >/dev/null 2>&1 || sudo apt-get install -y linux-tools-generic >/dev/null 2>&1; PERF=$(find /usr/lib /usr/bin /usr/sbin -name perf -type f 2>/dev/null | grep -v '/perf/' | head -1); echo "perf: $PERF"; [ -n "$PERF" ] || PERF=true; sudo sysctl -w kernel.perf_event_paranoid=-1 >/dev/null
             $PERF record -F 499 -o perf.data ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" > boot.log 2> boot.err
             { echo "=== perf report (functions) ==="; $PERF report -i perf.data --stdio --no-children 2>&1 | grep -v '^#' | head -25
-              echo "=== perf annotate a64_run: hottest instructions ==="; $PERF annotate -i perf.data --stdio -s a64_run 2>&1 | grep -E '^ +[0-9]+\.[0-9]+ ' | sort -rn | head -50; } >> boot.err
+              for SYM in main a64m_run.part.0.constprop.0; do echo "=== perf annotate $SYM: hottest lines ==="; $PERF annotate -i perf.data --stdio -l -s $SYM 2>&1 | grep -E '^ +[0-9]+\.[0-9]+ ' | sort -rn | head -45; done; } >> boot.err
           else
           ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" > boot.log 2> boot.err
           fi
