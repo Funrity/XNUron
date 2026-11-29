@@ -1382,9 +1382,11 @@ int a64_add_device(A64 *c, const A64Dev *d) {
  *  - instructions never executed before (coverage diagnostics) and hook pcs are not put in blocks.
  * XN_NOJIT=1 disables it, XN_JIT_THR=n sets the hotness threshold (1 = every pc: used to run the whole test-suite through blocks).
  * ---------------------------------------------------------------------------------------------- */
-#define JB_MAX 64
-#define JB_BITS 13
-typedef struct { uint64_t pc; const uint8_t *host; uint32_t n, w0; uint32_t w[JB_MAX]; } JBlk;
+#define JB_MAX 32
+#define JB_BITS 14
+enum { K_GEN = 0, K_NOP, K_ADDI, K_ADDR, K_LOGI, K_LOGR, K_MOVW, K_ADR, K_BF, K_CSEL, K_LDST, K_LDP, K_B, K_BL, K_BCOND, K_CBZ, K_TBZ };
+typedef struct { uint8_t k, rd, rn, rm, sf, a1, a2, a3; uint64_t imm, imm2; } JOp;
+typedef struct { uint64_t pc; const uint8_t *host; uint32_t n, w0; uint32_t w[JB_MAX]; JOp op[JB_MAX]; } JBlk;
 typedef struct { JBlk *tab; uint16_t *cnt; unsigned thr; int off; uint8_t wbsave[4096]; uint64_t runs, ops, built, dead; } JitSt;
 
 void a64_jit_free(A64 *c) { JitSt *j = c->jit; if (j) { free(j->tab); free(j->cnt); free(j); c->jit = NULL; } }
@@ -1426,6 +1428,126 @@ static int jit_class(const A64 *c, uint32_t w) {
     default: return 0;
     }
 }
+
+/* decode one allowed instruction into a micro-op; anything not recognised (or invalid) stays K_GEN = executed by exec() */
+static void jit_decode(uint32_t i, uint64_t pc, JOp *o) {
+    memset(o, 0, sizeof *o);
+    o->k = K_GEN;
+    bool sf = i >> 31; int rd = i & 31, rn = (i >> 5) & 31, rm = (i >> 16) & 31;
+    o->rd = (uint8_t)rd; o->rn = (uint8_t)rn; o->rm = (uint8_t)rm; o->sf = sf;
+    switch ((i >> 25) & 15) {
+    case 8: case 9:
+        switch ((i >> 23) & 7) {
+        case 0: case 1: {
+            int64_t imm = sx(((i >> 5) & 0x7FFFF) << 2 | ((i >> 29) & 3), 21);
+            o->k = K_ADR; o->imm = (i >> 31) ? (pc & ~0xFFFull) + (uint64_t)(imm * 4096) : pc + (uint64_t)imm; return;
+        }
+        case 2: {
+            uint64_t imm = (i >> 10) & 0xFFF; if ((i >> 22) & 1) imm <<= 12;
+            o->k = K_ADDI; o->a1 = (i >> 30) & 1; o->a2 = (i >> 29) & 1; o->imm = imm; return;
+        }
+        case 4: {
+            unsigned N = (i >> 22) & 1; uint64_t wm, tm;
+            if (!sf && N) return;
+            if (!decode_bitmask(N, (i >> 10) & 63, (i >> 16) & 63, true, sf ? 64 : 32, &wm, &tm)) return;
+            o->k = K_LOGI; o->a1 = (i >> 29) & 3; o->imm = wm; return;
+        }
+        case 5: {
+            int opc = (i >> 29) & 3, hw = (i >> 21) & 3; uint64_t imm = (i >> 5) & 0xFFFF;
+            if (opc == 1 || (!sf && hw > 1)) return;
+            int sh = hw * 16; o->k = K_MOVW; o->a1 = (uint8_t)opc;
+            if (opc == 0) o->imm = sf ? ~(imm << sh) : (~(imm << sh)) & M32;
+            else if (opc == 2) o->imm = imm << sh;
+            else { o->imm = imm << sh; o->imm2 = ~(0xFFFFull << sh); }
+            return;
+        }
+        case 6: {
+            int opc = (i >> 29) & 3; unsigned N = (i >> 22) & 1, immr = (i >> 16) & 63, imms = (i >> 10) & 63;
+            unsigned ds = sf ? 64 : 32; uint64_t wm, tm;
+            if (opc == 1 || opc == 3 || N != (unsigned)sf || (!sf && (immr > 31 || imms > 31))) return;
+            if (!decode_bitmask(N, imms, immr, false, ds, &wm, &tm)) return;
+            o->k = K_BF; o->a1 = (uint8_t)opc; o->a2 = (uint8_t)immr; o->a3 = (uint8_t)imms; o->imm = wm; o->imm2 = tm; return;
+        }
+        default: return;
+        }
+    case 5: case 13:
+        if (!((i >> 28) & 1)) {
+            int t = (i >> 22) & 3, amt = (i >> 10) & 63;
+            if (!sf && amt > 31) return;
+            if (!((i >> 24) & 1)) { o->k = K_LOGR; o->a1 = (i >> 29) & 3; o->a2 = (i >> 21) & 1; o->a3 = (uint8_t)t; o->imm = (uint64_t)amt; return; }
+            if (!((i >> 21) & 1)) {
+                if (t == 3) return;
+                o->k = K_ADDR; o->a1 = (i >> 30) & 1; o->a2 = (i >> 29) & 1; o->a3 = (uint8_t)t; o->imm = (uint64_t)amt; return;
+            }
+            return;
+        }
+        if (((i >> 24) & 0x1F) == 0x1A && ((i >> 21) & 7) == 4 && !((i >> 29) & 1) && !((i >> 11) & 1)) {
+            o->k = K_CSEL; o->a1 = (i >> 12) & 15; o->a2 = (i >> 30) & 1; o->a3 = (i >> 10) & 1; return;
+        }
+        return;
+    case 4: case 6: case 12: case 14: {
+        if ((i >> 26) & 1) return;                                   /* SIMD&FP: exec */
+        if (((i >> 24) & 0x3F) == 0x08) return;                      /* exclusives */
+        if ((i & 0x3F200C00u) == 0x38200000u) return;                /* LSE atomics */
+        if ((i & 0xFF200400u) == 0xF8200400u) return;                /* LDRAA/LDRAB */
+        if (((i >> 24) & 0x3F) == 0x18) return;                      /* LDR literal */
+        if (((i >> 27) & 7) == 5) {                                  /* LDP/STP */
+            int opc = i >> 30, type = (i >> 23) & 3; bool L = (i >> 22) & 1;
+            if (opc == 3 || (opc == 1 && !L)) return;
+            if (type == 0) return;                                   /* STNP/LDNP: exec */
+            int scale = opc == 2 ? 3 : 2;
+            o->k = K_LDP; o->a1 = (uint8_t)opc; o->a2 = L; o->a3 = (uint8_t)type;
+            o->imm = (uint64_t)(sx((i >> 15) & 0x7F, 7) * (1 << scale)); o->imm2 = (i >> 10) & 31; return;
+        }
+        if (((i >> 27) & 7) == 7) {
+            int sz = i >> 30, opc = (i >> 22) & 3;
+            if (sz == 3 && opc >= 2) return;                         /* PRFM */
+            if (sz == 2 && opc == 3) return;
+            o->k = K_LDST; o->a1 = (uint8_t)sz; o->a2 = (uint8_t)opc;
+            if ((i >> 24) & 1) { o->a3 = 0; o->imm = ((uint64_t)(i >> 10) & 0xFFF) << sz; return; }
+            if ((i >> 21) & 1) {
+                if (((i >> 10) & 3) != 2) { o->k = K_GEN; return; }
+                int opt = (i >> 13) & 7, S = (i >> 12) & 1;
+                if (!(opt & 2)) { o->k = K_GEN; return; }
+                o->a3 = 3; o->imm = (uint64_t)(S ? sz : 0); o->imm2 = (uint64_t)opt; return;
+            }
+            int t = (i >> 10) & 3;
+            if (t == 2) { o->k = K_GEN; return; }                    /* unprivileged LDTR/STTR: exec */
+            o->a3 = t == 0 ? 0 : t == 1 ? 1 : 2; o->imm = (uint64_t)sx((i >> 12) & 0x1FF, 9); return;
+        }
+        return;
+    }
+    case 10: case 11: {
+        uint32_t t6 = i >> 26;
+        if (t6 == 0x05 || t6 == 0x25) { o->k = t6 == 5 ? K_B : K_BL; o->imm = pc + (uint64_t)(sx(i & 0x3FFFFFF, 26) * 4); return; }
+        if ((i & 0xFF000010u) == 0x54000000u) { o->k = K_BCOND; o->a1 = i & 15; o->imm = pc + (uint64_t)(sx((i >> 5) & 0x7FFFF, 19) * 4); return; }
+        if ((i & 0x7E000000u) == 0x34000000u) { o->k = K_CBZ; o->a1 = (i >> 24) & 1; o->imm = pc + (uint64_t)(sx((i >> 5) & 0x7FFFF, 19) * 4); return; }
+        if ((i & 0x7E000000u) == 0x36000000u) { o->k = K_TBZ; o->a1 = (i >> 24) & 1; o->a2 = (uint8_t)(((i >> 31) << 5) | ((i >> 19) & 31)); o->imm = pc + (uint64_t)(sx((i >> 5) & 0x3FFF, 14) * 4); return; }
+        if ((i & 0xfffff01fu) == 0xd503201fu) o->k = K_NOP;
+        return;
+    }
+    default: return;
+    }
+}
+/* fast data access: host pointer for [va, va+n) when the soft TLB already holds the page, it is RAM, no page crossing, no
+ * permission/TBI special case; otherwise NULL and the instruction is executed by exec() (which also produces faults / MMIO). */
+static inline uint8_t *jmem(A64 *c, uint64_t va, unsigned n, int wr) {
+    uint64_t pa;
+    if (MMU_ON(c)) {
+        if ((va & 0xFFF) + n > 0x1000) return NULL;
+        uint64_t v = va;
+        if (((va >> 55) & 1) ? ((c->tcr_el1 >> 38) & 1) : ((c->tcr_el1 >> 37) & 1)) v = ((va >> 55) & 1) ? (va | 0xFF00000000000000ull) : (va & 0x00FFFFFFFFFFFFFFull);
+        unsigned slot = (unsigned)((v >> 12) & 255);
+        if (c->tlb_tag[slot] != ((v >> 12) | (1ull << 63))) return NULL;
+        if (wr && (c->tlb_ro[slot] & 1) && !((va >> 55) & 1)) return NULL;
+        pa = c->tlb_pa[slot] | (v & 0xFFF);
+        c->pf_hit++;
+    } else pa = va;
+    if (pa < c->base) return NULL;
+    uint64_t o = pa - c->base;
+    if (o > c->size || n > c->size - o) return NULL;
+    return c->mem + o;
+}
 static int jit_try(A64 *c, uint64_t limit) {
     JitSt *j = c->jit ? c->jit : jit_get(c);
     if (!j || j->off) return 0;
@@ -1453,7 +1575,7 @@ static int jit_try(A64 *c, uint64_t limit) {
             uint32_t w; memcpy(&w, page + off + 4 * n, 4);
             int k = jit_class(c, w);
             if (!k) break;
-            b->w[n] = w;
+            b->w[n] = w; jit_decode(w, q, &b->op[n]);
             if (k == 2) { n++; break; }
         }
         b->pc = pc; b->host = page; b->n = n; b->w0 = w0;
@@ -1470,16 +1592,116 @@ static int jit_try(A64 *c, uint64_t limit) {
         if (c->irq_line && (c->el == 0 || !(c->daif & 2))) return 0;
     }
     j->runs++;
-    for (unsigned k = 0; k < n; k++) {
+    const bool slowmem = c->mw_any || c->vw_val != 0;
+    unsigned k = 0;
+    for (; k < n; k++) {
+        const JOp *o = &b->op[k];
         uint64_t ppc = pc + 4ull * k;
         c->pc_hist[c->pc_hist_i++ % A64_PC_HIST] = ppc;
-        uint64_t next = ppc + 4;
-        int r = exec(c, b->w[k], &next);
-        if (r < 0) return -1;
-        if (r == 0) c->pc = next;
+        const bool sf = o->sf;
+        switch (o->k) {
+        case K_NOP: break;
+        case K_ADR: W(c, o->rd, o->imm, false); break;
+        case K_ADDI: {
+            uint64_t a = R(c, o->rn, true), r;
+            if (o->a1) r = addc(c, a, ~o->imm, 1, sf, o->a2); else r = addc(c, a, o->imm, 0, sf, o->a2);
+            W(c, o->rd, r, !o->a2); break;
+        }
+        case K_ADDR: {
+            uint64_t b2 = shiftv(R(c, o->rm, false), o->a3, (int)o->imm, sf), a = R(c, o->rn, false), r;
+            if (o->a1) r = addc(c, a, ~b2, 1, sf, o->a2); else r = addc(c, a, b2, 0, sf, o->a2);
+            W(c, o->rd, r, false); break;
+        }
+        case K_LOGI: {
+            uint64_t a = R(c, o->rn, false), r; int opc = o->a1;
+            switch (opc) { case 0: case 3: r = a & o->imm; break; case 1: r = a | o->imm; break; default: r = a ^ o->imm; }
+            if (!sf) r &= M32;
+            if (opc == 3) { c->n = sf ? (r >> 63) : ((r >> 31) & 1); c->z = r == 0; c->c = 0; c->v = 0; }
+            W(c, o->rd, r, opc != 3); break;
+        }
+        case K_LOGR: {
+            uint64_t b2 = shiftv(R(c, o->rm, false), o->a3, (int)o->imm, sf); if (o->a2) b2 = ~b2;
+            uint64_t a = R(c, o->rn, false), r; int opc = o->a1;
+            switch (opc) { case 0: case 3: r = a & b2; break; case 1: r = a | b2; break; default: r = a ^ b2; }
+            if (!sf) r &= M32;
+            if (opc == 3) { c->n = sf ? (r >> 63) : ((r >> 31) & 1); c->z = r == 0; c->c = 0; c->v = 0; }
+            W(c, o->rd, r, false); break;
+        }
+        case K_MOVW: {
+            uint64_t v = o->imm;
+            if (o->a1 == 3) { v = (R(c, o->rd, false) & o->imm2) | o->imm; if (!sf) v &= M32; }
+            W(c, o->rd, v, false); break;
+        }
+        case K_BF: {
+            unsigned ds = sf ? 64 : 32;
+            uint64_t src = R(c, o->rn, false) & ones(ds), rot = ror_w(src, o->a2, ds), X;
+            if (o->a1 == 0) { uint64_t top = ((src >> o->a3) & 1) ? ones(ds) : 0; X = (top & ~o->imm2) | (rot & o->imm & o->imm2); }
+            else X = rot & o->imm & o->imm2;
+            W(c, o->rd, X & ones(ds), false); break;
+        }
+        case K_CSEL: {
+            uint64_t r;
+            if (cond(c, o->a1)) r = R(c, o->rn, false);
+            else { r = R(c, o->rm, false); if (!sf) r &= M32; if (o->a2) r = ~r; if (o->a3) r = r + 1; }
+            if (!sf) r &= M32;
+            W(c, o->rd, r, false); break;
+        }
+        case K_LDST: {
+            if (slowmem) goto gen;
+            uint64_t base = R(c, o->rn, true), addr; unsigned sz = o->a1;
+            switch (o->a3) {
+            case 0: addr = base + o->imm; break;
+            case 1: addr = base; break;
+            case 2: addr = base + o->imm; break;
+            default: addr = base + extend_reg(R(c, o->rm, false), (int)o->imm2, (int)o->imm); break;
+            }
+            uint8_t *p = jmem(c, addr, 1u << sz, o->a2 == 0);
+            if (!p) goto gen;
+            if (o->a2 == 0) { uint64_t v = R(c, o->rd, false); memcpy(p, &v, 1u << sz); }
+            else {
+                uint64_t v = 0; memcpy(&v, p, 1u << sz);
+                if (o->a2 == 2) v = (uint64_t)sx(v, 8 << sz); else if (o->a2 == 3) v = (uint64_t)sx(v, 8 << sz) & M32;
+                W(c, o->rd, v, false);
+            }
+            if (o->a3 == 1 || o->a3 == 2) W(c, o->rn, base + o->imm, true);
+            break;
+        }
+        case K_LDP: {
+            if (slowmem) goto gen;
+            unsigned sz = o->a1 == 2 ? 3 : 2; unsigned esz = 1u << sz;
+            uint64_t base = R(c, o->rn, true), addr = o->a3 == 1 ? base : base + o->imm;
+            uint8_t *p1 = jmem(c, addr, esz, !o->a2), *p2 = p1 ? jmem(c, addr + esz, esz, !o->a2) : NULL;
+            if (!p2) goto gen;
+            if (o->a2) {
+                uint64_t x1 = 0, x2 = 0; memcpy(&x1, p1, esz); memcpy(&x2, p2, esz);
+                if (o->a1 == 1) { x1 = (uint64_t)sx(x1, 32); x2 = (uint64_t)sx(x2, 32); }
+                W(c, o->rd, x1, false); W(c, (int)o->imm2, x2, false);
+            } else {
+                uint64_t x1 = R(c, o->rd, false), x2 = R(c, (int)o->imm2, false); memcpy(p1, &x1, esz); memcpy(p2, &x2, esz);
+            }
+            if (o->a3 == 1) W(c, o->rn, base + o->imm, true); else if (o->a3 == 3) W(c, o->rn, addr, true);
+            break;
+        }
+        case K_B: c->pc = o->imm; c->steps++; j->ops++; return 1;
+        case K_BL: c->x[30] = ppc + 4; c->pc = o->imm; c->steps++; j->ops++; return 1;
+        case K_BCOND: c->pc = cond(c, o->a1) ? o->imm : ppc + 4; c->steps++; j->ops++; return 1;
+        case K_CBZ: { uint64_t v = R(c, o->rd, false); if (!sf) v &= M32; c->pc = ((v == 0) != (bool)o->a1) ? o->imm : ppc + 4; c->steps++; j->ops++; return 1; }
+        case K_TBZ: { bool set = (R(c, o->rd, false) >> o->a2) & 1; c->pc = (set == (bool)o->a1) ? o->imm : ppc + 4; c->steps++; j->ops++; return 1; }
+        default:
+        gen: {
+            c->pc = ppc;
+            uint64_t next = ppc + 4;
+            int r = exec(c, b->w[k], &next);
+            if (r < 0) return -1;
+            if (r == 0) c->pc = next;
+            c->steps++; j->ops++;
+            if (r || c->irq_line || k + 1 == n) return 1;
+            continue;
+        }
+        }
         c->steps++; j->ops++;
-        if (r || c->irq_line) break;
     }
+    c->pc = pc + 4ull * n;
     return 1;
 }
 
