@@ -146,6 +146,7 @@ typedef struct {
     uint32_t jit_smc;        /* 0.4.720 number of guest stores that hit a page holding compiled blocks */
     uint32_t jit_gen;        /* 0.4.719 code generation: bumped by IC (all blocks dropped); a store into a code page only bumps that page's version in jit_cp */
     uint64_t jit_ver;        /* bumped by every TLB flush (translation may have changed) and every IC: chain links carry it */
+    uint32_t jit_g0;         /* jit_smc at the start of the running native block */
     uint16_t *jit_cp;        /* per 4 KiB RAM page: 0 = no compiled block, otherwise the page version (bumped by a guest store into it) */
     void *jit;               /* 0.4.712 block cache (arm64.c, lazily allocated, freed by a64_jit_free) */
 } A64;
@@ -160,6 +161,7 @@ int  a64_add_device(A64 *c, const A64Dev *d);   /* 0 ok, -1 table full/overlap *
  * wake the core until a device raises IRQ or time advances), _FAULT (c->err). */
 int a64_run(A64 *c, uint64_t max_steps);
 void a64_jit_free(A64 *c);
+void a64_jit_nstats(const A64 *c, uint64_t *runs, uint64_t *bails, uint64_t *comp, uint64_t *fail);
 /* 0.4.712 block-cache statistics: blocks executed, instructions executed through blocks, blocks built, 'dead' entries (first instruction not eligible) */
 void a64_jit_stats(const A64 *c, uint64_t *runs, uint64_t *ops, uint64_t *built, uint64_t *dead);
 /* Add virtual time (used by hosts that sleep while the guest idles). */

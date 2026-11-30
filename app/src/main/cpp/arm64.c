@@ -1,3 +1,4 @@
+#include <sys/mman.h>
 /* XNUron ARM64 core - see arm64.h for scope and limits. */
 #include "arm64.h"
 #include <string.h>
@@ -1418,13 +1419,21 @@ int a64_add_device(A64 *c, const A64Dev *d) {
 #define JB_BITS 14
 enum { K_GEN = 0, K_NOP, K_ADDI, K_ADDR, K_LOGI, K_LOGR, K_MOVW, K_ADR, K_BF, K_CSEL, K_LDST, K_LDP, K_B, K_BL, K_BCOND, K_CBZ, K_TBZ };
 typedef struct { uint8_t k, rd, rn, rm, sf, a1, a2, a3; uint64_t imm, imm2; } JOp;
-typedef struct JBlk { uint64_t pc; const uint8_t *host; uint32_t n, w0, gen; uint16_t pv, *cpp; uint32_t w[JB_MAX]; uint16_t po[JB_MAX]; JOp op[JB_MAX]; uint64_t fpc, tp[2], nv[2]; uint8_t nl; struct JBlk *nx[2]; } JBlk;
-typedef struct { JBlk *tab; uint16_t *cnt, *cp; unsigned thr; int off; uint8_t wbsave[4096]; uint64_t runs, ops, built, dead, chained, flushes; JBlk *lb; int ls; uint64_t lt, lsteps, lver; } JitSt;
+typedef struct JBlk { uint64_t pc; const uint8_t *host; uint32_t n, w0, gen; uint16_t pv, *cpp; uint32_t w[JB_MAX]; uint16_t po[JB_MAX]; JOp op[JB_MAX]; uint64_t fpc, tp[2], nv[2]; uint8_t nl; struct JBlk *nx[2]; int (*fn)(A64 *); uint64_t wsig; uint8_t mmu; uint16_t bails; } JBlk;
+typedef struct { JBlk *tab; uint16_t *cnt, *cp; unsigned thr; int off; uint8_t wbsave[4096]; uint64_t runs, ops, built, dead, chained, flushes; JBlk *lb; int ls; uint64_t lt, lsteps, lver; uint8_t *cbuf; size_t cpos, ccap; int nonat; uint64_t nruns, nbail, ncomp, nfail; } JitSt;
 
-void a64_jit_free(A64 *c) { JitSt *j = c->jit; if (j) { free(j->tab); free(j->cnt); free(j->cp); free(j); c->jit = NULL; c->jit_cp = NULL; } }
+void a64_jit_free(A64 *c) { JitSt *j = c->jit; if (j) {
+#ifdef JIT_X86
+        if (j->cbuf) munmap(j->cbuf, j->ccap);
+#endif
+        free(j->tab); free(j->cnt); free(j->cp); free(j); c->jit = NULL; c->jit_cp = NULL; } }
+void a64_jit_nstats(const A64 *c, uint64_t *runs, uint64_t *bails, uint64_t *comp, uint64_t *fail) {
+    const JitSt *j = c->jit; *runs = j ? j->nruns : 0; *bails = j ? j->nbail : 0; *comp = j ? j->ncomp : 0; *fail = j ? j->nfail : 0;
+}
 void a64_jit_stats(const A64 *c, uint64_t *runs, uint64_t *ops, uint64_t *built, uint64_t *dead) {
     const JitSt *j = c->jit; *runs = j ? j->runs : 0; *ops = j ? j->ops : 0; *built = j ? j->built : 0; *dead = j ? j->dead : 0;
 }
+#include "jitx86.h"
 static JitSt *jit_get(A64 *c) {
     JitSt *j = c->jit;
     if (j) return j;
@@ -1433,6 +1442,12 @@ static JitSt *jit_get(A64 *c) {
     const char *t = getenv("XN_JIT_THR");
     j->thr = t ? (unsigned)strtoul(t, 0, 10) : 24; if (!j->thr) j->thr = 1;
     j->off = getenv("XN_NOJIT") != NULL;
+#ifdef JIT_X86
+    j->nonat = getenv("XN_NONAT") != NULL;
+    if (!j->off && !j->nonat) { j->ccap = (size_t)64 << 20; void *m = mmap(NULL, j->ccap, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); if (m == MAP_FAILED) j->nonat = 1; else j->cbuf = m; }
+#else
+    j->nonat = 1;
+#endif
     if (!j->off) { j->tab = calloc((size_t)1 << JB_BITS, sizeof(JBlk)); j->cnt = calloc((size_t)1 << 16, sizeof(uint16_t)); j->cp = calloc((c->size >> 12) + 2, sizeof(uint16_t)); if (!j->tab || !j->cnt || !j->cp) j->off = 1; else { c->jit_gen = 1; c->jit_cp = j->cp; } }
     c->jit = j;
     return j;
@@ -1710,6 +1725,53 @@ static inline int jit_run(A64 *c, JitSt *j, const JBlk *b) {
 }
 #undef JEXIT
 
+#ifdef JIT_X86
+static int jn_gen(A64 *c, uint32_t w, uint64_t ppc) {
+    c->pc = ppc;
+    uint64_t next = ppc + 4;
+    int r = exec(c, w, &next);
+    if (r < 0) return -1;
+    if (r == 0) c->pc = next;
+    c->steps++;
+    if (r || c->irq_line || c->jit_smc != c->jit_g0) return 1;
+    return 0;
+}
+/* watch ranges the fast path must respect (same set as in jmem); the signature changes when any of them does */
+static uint64_t jit_ranges(const A64 *c, uint64_t *lo, uint64_t *hi, int *nw) {
+    int n = 0; uint64_t sg = 0;
+    if (c->mw_any) {
+        const uint64_t L[5] = { c->bh_lo, c->watch_lo, c->sw_lo, c->swb[0].lo, c->swb[1].lo }, H[5] = { c->bh_hi, c->watch_hi, c->sw_hi, c->swb[0].hi, c->swb[1].hi };
+        for (int k = 0; k < 5; k++) if (H[k]) { if (lo) { lo[n] = L[k]; hi[n] = H[k]; } n++; sg = (sg ^ L[k] ^ (H[k] << 1)) * 0x9E3779B97F4A7C15ull + (uint64_t)k + 1; }
+        sg |= 1;
+    }
+    if (nw) *nw = n;
+    return sg;
+}
+static JX *jx_buf;
+static void jit_compile(A64 *c, JitSt *j, JBlk *b, uint64_t ws) {
+    b->fn = NULL;
+    if (j->nonat || !j->cbuf) return;
+    if (j->cpos + 16384 > j->ccap) { for (size_t t = 0; t < ((size_t)1 << JB_BITS); t++) j->tab[t].fn = NULL; j->cpos = 0; }
+    if (!jx_buf) { jx_buf = calloc(1, sizeof *jx_buf); if (!jx_buf) { j->nonat = 1; return; } }
+    JX *x = jx_buf;
+    x->a.base = x->a.p = j->cbuf + j->cpos; x->a.end = j->cbuf + j->ccap; x->a.err = 0;
+    x->c = c; x->pb = b->pc & ~0xfffull; x->mmu = MMU_ON(c) ? 1 : 0; x->pend = 0; x->nmiss = 0; x->cur_ppc = b->pc;
+    jit_ranges(c, x->wlo, x->whi, &x->nw);
+    int r = jx_emit(x, b, b->n, 0);
+    if (r || x->a.err) { j->nfail++; return; }
+    for (int k = 0; k < x->nmiss; k++) {
+        x_patch32(&x->a, x->miss[k].at, x_here(&x->a));
+        x_mov_ri(&x->a, RAX, x->miss[k].ppc); x_mov_mr(&x->a, 1, RBX, OFF_PC, RAX);
+        if (x->miss[k].pend) { op_m(&x->a, 0, 1, 0, 0x81, 0, RBX, -1, 0, OFF_STEPS); xd(&x->a, x->miss[k].pend); }
+        x_mov_ri(&x->a, RAX, 2); xb(&x->a, 0x5B); xb(&x->a, 0xC3);
+    }
+    if (x->a.err) { j->nfail++; return; }
+    size_t len = (size_t)(x->a.p - x->a.base);
+    if (getenv("XN_JIT_DUMP") && j->ncomp < 40) { fprintf(stderr, "[jitdump] blk %#llx n=%u len=%zu:", (unsigned long long)b->pc, b->n, len); for (size_t t = 0; t < len; t++) fprintf(stderr, "%02x", x->a.base[t]); fprintf(stderr, "\n"); }
+    b->fn = (int (*)(A64 *))(void *)x->a.base; b->mmu = x->mmu; b->wsig = ws;
+    j->cpos += (len + 15) & ~(size_t)15; j->ncomp++;
+}
+#endif
 static int jit_try(A64 *c, uint64_t limit) {
     JitSt *j = c->jit ? c->jit : jit_get(c);
     if (!j || j->off) return 0;
@@ -1767,6 +1829,10 @@ static int jit_try(A64 *c, uint64_t limit) {
                 }
             } else { b->nl = 2; b->tp[1] = np; }
         } else j->dead++;
+#ifdef JIT_X86
+        b->fn = NULL; b->bails = 0;
+        if (n) jit_compile(c, j, b, jit_ranges(c, NULL, NULL, NULL));
+#endif
     }
     unsigned n = b->n;
     if (!n) return 0;
@@ -1785,7 +1851,16 @@ static int jit_try(A64 *c, uint64_t limit) {
     }
     if (n > budget) return 0;
     for (;;) {
-        int r = jit_run(c, j, b);
+        int r;
+#ifdef JIT_X86
+        if (b->fn && b->mmu == (MMU_ON(c) ? 1u : 0u) && b->wsig == jit_ranges(c, NULL, NULL, NULL) && !c->vw_val && (!b->mmu || !((c->tcr_el1 >> 37) & 3))) {
+            c->jit_g0 = c->jit_smc; c->pc_hist[c->pc_hist_i++ % A64_PC_HIST] = b->pc; j->nruns++;
+            r = b->fn(c);
+            if (r == 2) { j->nbail++; if (++b->bails > 40) b->fn = NULL; return 0; }
+            j->ops += b->n;
+        } else
+#endif
+        r = jit_run(c, j, b);
         if (r) return r < 0 ? -1 : 1;
         budget -= b->n;
         uint64_t tgt = c->pc;
