@@ -1856,17 +1856,20 @@ static int jit_try(A64 *c, uint64_t limit) {
         if (c->irq_line && (c->el == 0 || !(c->daif & 2))) return 0;
     }
     if (n > budget) return 0;
+#ifdef JIT_X86
+    const unsigned mm0 = MMU_ON(c) ? 1u : 0u; const uint64_t ws0 = jit_ranges(c, NULL, NULL, NULL);   /* constant while a chain runs: MMU / watch ranges change only through instructions that end the chain */
+#endif
     for (;;) {
         int r;
 #ifdef JIT_X86
-        if (b->cg != j->cgen && b->n) jit_compile(c, j, b, jit_ranges(c, NULL, NULL, NULL));
-        if (b->fn && b->mmu == (MMU_ON(c) ? 1u : 0u) && b->wsig == jit_ranges(c, NULL, NULL, NULL) && !c->vw_val) {
+        if (b->cg != j->cgen && b->n) jit_compile(c, j, b, ws0);
+        if (b->fn && b->mmu == mm0 && b->wsig == ws0 && !c->vw_val) {
             c->jit_g0 = c->jit_smc; c->pc_hist[c->pc_hist_i++ % A64_PC_HIST] = b->pc; j->nruns++;
             r = b->fn(c);
             if (r == 2) { j->nbail++; if (++b->bails > 40) b->fn = NULL; return 0; }
             j->ops += b->n;
         } else {
-            if (!b->fn) j->gf[0]++; else if (b->mmu != (MMU_ON(c) ? 1u : 0u)) j->gf[1]++; else if (b->wsig != jit_ranges(c, NULL, NULL, NULL)) j->gf[2]++; else j->gf[3]++;
+            if (!b->fn) j->gf[0]++; else if (b->mmu != mm0) j->gf[1]++; else if (b->wsig != ws0) j->gf[2]++; else j->gf[3]++;
             r = jit_run(c, j, b);
         }
 #else
