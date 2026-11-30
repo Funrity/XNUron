@@ -1427,8 +1427,10 @@ void a64_jit_free(A64 *c) { JitSt *j = c->jit; if (j) {
         if (j->cbuf) munmap(j->cbuf, j->ccap);
 #endif
         free(j->tab); free(j->cnt); free(j->cp); free(j); c->jit = NULL; c->jit_cp = NULL; } }
+static uint64_t jn_hist[2048]; static int jn_hist_on = -1;
 void a64_jit_nstats(const A64 *c, uint64_t *runs, uint64_t *bails, uint64_t *comp, uint64_t *fail) {
     const JitSt *j = c->jit; *runs = j ? j->nruns : 0; *bails = j ? j->nbail : 0; *comp = j ? j->ncomp : 0; *fail = j ? j->nfail : 0;
+    if (jn_hist_on > 0) { uint64_t tot = 0; for (int k = 0; k < 2048; k++) tot += jn_hist[k]; fprintf(stderr, "[jit-gen] exec() calls from native blocks=%llu; top opcode classes (w>>21):", (unsigned long long)tot); for (int r = 0; r < 14; r++) { int bi = 0; for (int k = 1; k < 2048; k++) if (jn_hist[k] > jn_hist[bi]) bi = k; if (!jn_hist[bi]) break; fprintf(stderr, " %03x:%.1f%%", bi, 100.0 * jn_hist[bi] / tot); jn_hist[bi] = 0; } fprintf(stderr, "\n"); }
     if (j) fprintf(stderr, "[jit-gate] nofn=%llu mmu=%llu wsig=%llu vw=%llu tbi=%llu\n", (unsigned long long)j->gf[0], (unsigned long long)j->gf[1], (unsigned long long)j->gf[2], (unsigned long long)j->gf[3], (unsigned long long)j->gf[4]);
 }
 void a64_jit_stats(const A64 *c, uint64_t *runs, uint64_t *ops, uint64_t *built, uint64_t *dead) {
@@ -1728,6 +1730,7 @@ static inline int jit_run(A64 *c, JitSt *j, const JBlk *b) {
 
 #ifdef JIT_X86
 static int jn_gen(A64 *c, uint32_t w, uint64_t ppc) {
+    if (__builtin_expect(jn_hist_on != 0, 0)) { if (jn_hist_on < 0) jn_hist_on = getenv("XN_JIT_HIST") != NULL; if (jn_hist_on) jn_hist[w >> 21]++; }
     c->pc = ppc;
     uint64_t next = ppc + 4;
     int r = exec(c, w, &next);
