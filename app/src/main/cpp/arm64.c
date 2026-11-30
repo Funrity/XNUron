@@ -1760,11 +1760,16 @@ static void jit_compile(A64 *c, JitSt *j, JBlk *b, uint64_t ws) {
     jit_ranges(c, x->wlo, x->whi, &x->nw);
     int r = jx_emit(x, b, b->n, 0);
     if (r || x->a.err) { j->nfail++; return; }
-    for (int k = 0; k < x->nmiss; k++) {
-        x_patch32(&x->a, x->miss[k].at, x_here(&x->a));
-        x_mov_ri(&x->a, RAX, x->miss[k].ppc); x_mov_mr(&x->a, 1, RBX, OFF_PC, RAX);
-        if (x->miss[k].pend) { op_m(&x->a, 0, 1, 0, 0x81, 0, RBX, -1, 0, OFF_STEPS); xd(&x->a, x->miss[k].pend); }
-        x_mov_ri(&x->a, RAX, 2); xb(&x->a, 0x5B); xb(&x->a, 0xC3);
+    for (int k = 0; k < x->nmiss; k++) {   /* slow path: run this one instruction through exec() and go on in the block */
+        const JMiss *m = &x->miss[k];
+        x_patch32(&x->a, m->at, x_here(&x->a));
+        if (m->pend) { op_m(&x->a, 0, 1, 0, 0x81, 0, RBX, -1, 0, OFF_STEPS); xd(&x->a, m->pend); }
+        x_mov_rr(&x->a, 1, RDI, RBX); x_mov_ri(&x->a, RSI, m->w); x_mov_ri(&x->a, RDX, m->ppc);
+        x_mov_ri(&x->a, RAX, (uint64_t)(uintptr_t)&jn_gen); xb(&x->a, 0xFF); xb(&x->a, 0xD0);
+        x_alu_rr(&x->a, 0, 0x85, RAX, RAX);
+        int jz = x_jcc8(&x->a, CC_E); xb(&x->a, 0x5B); xb(&x->a, 0xC3); x_patch8_here(&x->a, jz);
+        op_m(&x->a, 0, 1, 0, 0x81, 5, RBX, -1, 0, OFF_STEPS); xd(&x->a, m->pend + 1);
+        int jm = x_jmp32(&x->a); x_patch32(&x->a, jm, m->ret);
     }
     if (x->a.err) { j->nfail++; return; }
     size_t len = (size_t)(x->a.p - x->a.base);

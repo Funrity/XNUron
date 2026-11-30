@@ -69,8 +69,8 @@ static inline int x_here(JXA *a) { return (int)(a->p - a->base); }
 #define OFF_C ((int32_t)offsetof(A64, c))
 #define OFF_V ((int32_t)offsetof(A64, v))
 
-typedef struct { int at; unsigned pend; uint64_t ppc; } JMiss;
-typedef struct { JXA a; const A64 *c; uint64_t pb; int mmu; unsigned pend; uint64_t cur_ppc; JMiss miss[640]; int nmiss; int nw; uint64_t wlo[5], whi[5]; } JX;
+typedef struct { int at, ret; unsigned pend; uint32_t w; uint64_t ppc; } JMiss;
+typedef struct { JXA a; const A64 *c; uint64_t pb; int mmu; unsigned pend; uint64_t cur_ppc; uint32_t cur_w; JMiss miss[640]; int nmiss; int nw; uint64_t wlo[5], whi[5]; } JX;
 
 /* a guest register as an x86 register; 32-bit when !w */
 static void g_ld(JX *x, int w, int T, int r, int spok) {
@@ -83,7 +83,7 @@ static void x_movb_i(JX *x, int32_t off, int v) { op_m(&x->a, 0, 0, 0, 0xC6, 0, 
 static void x_miss(JX *x, int cc) {   /* cc < 0: unconditional */
     if (x->nmiss >= 640) { x->a.err = 1; return; }
     x->miss[x->nmiss].at = cc < 0 ? x_jmp32(&x->a) : x_jcc32(&x->a, cc);
-    x->miss[x->nmiss].pend = x->pend; x->miss[x->nmiss].ppc = x->cur_ppc; x->nmiss++;
+    x->miss[x->nmiss].pend = x->pend; x->miss[x->nmiss].ppc = x->cur_ppc; x->miss[x->nmiss].w = x->cur_w; x->miss[x->nmiss].ret = 0; x->nmiss++;
 }
 static void x_flush_steps(JX *x, unsigned extra) {
     unsigned n = x->pend + extra;
@@ -167,7 +167,8 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
     for (unsigned k = 0; k < n; k++) {
         const JOp *o = &b->op[k];
         const int sf = o->sf;
-        x->cur_ppc = x->pb + b->po[k];
+        x->cur_ppc = x->pb + b->po[k]; x->cur_w = b->w[k];
+        const int m0 = x->nmiss;
         switch (o->k) {
         case K_NOP: break;
         case K_ADR: x_mov_ri(a, RAX, o->imm); g_st(x, o->rd, RAX, 0); break;
@@ -312,6 +313,7 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
             continue;                              /* the helper already counted its step */
         }
         }
+        for (int m = m0; m < x->nmiss; m++) x->miss[m].ret = x_here(a);   /* slow-path stubs rejoin here */
         x->pend++;
     }
     x_end_pc(x, b->fpc, 0);
