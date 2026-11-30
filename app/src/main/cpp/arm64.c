@@ -1420,7 +1420,7 @@ int a64_add_device(A64 *c, const A64Dev *d) {
 enum { K_GEN = 0, K_NOP, K_ADDI, K_ADDR, K_LOGI, K_LOGR, K_MOVW, K_ADR, K_BF, K_CSEL, K_LDST, K_LDP, K_B, K_BL, K_BCOND, K_CBZ, K_TBZ };
 typedef struct { uint8_t k, rd, rn, rm, sf, a1, a2, a3; uint64_t imm, imm2; } JOp;
 typedef struct JBlk { uint64_t pc; const uint8_t *host; uint32_t n, w0, gen; uint16_t pv, *cpp; uint32_t w[JB_MAX]; uint16_t po[JB_MAX]; JOp op[JB_MAX]; uint64_t fpc, tp[2], nv[2]; uint8_t nl; struct JBlk *nx[2]; int (*fn)(A64 *); uint64_t wsig; uint8_t mmu; uint16_t bails; } JBlk;
-typedef struct { JBlk *tab; uint16_t *cnt, *cp; unsigned thr; int off; uint8_t wbsave[4096]; uint64_t runs, ops, built, dead, chained, flushes; JBlk *lb; int ls; uint64_t lt, lsteps, lver; uint8_t *cbuf; size_t cpos, ccap; int nonat; uint64_t nruns, nbail, ncomp, nfail; } JitSt;
+typedef struct { JBlk *tab; uint16_t *cnt, *cp; unsigned thr; int off; uint8_t wbsave[4096]; uint64_t runs, ops, built, dead, chained, flushes; JBlk *lb; int ls; uint64_t lt, lsteps, lver; uint8_t *cbuf; size_t cpos, ccap; int nonat; uint64_t nruns, nbail, ncomp, nfail, gf[5]; } JitSt;
 
 void a64_jit_free(A64 *c) { JitSt *j = c->jit; if (j) {
 #ifdef JIT_X86
@@ -1429,6 +1429,7 @@ void a64_jit_free(A64 *c) { JitSt *j = c->jit; if (j) {
         free(j->tab); free(j->cnt); free(j->cp); free(j); c->jit = NULL; c->jit_cp = NULL; } }
 void a64_jit_nstats(const A64 *c, uint64_t *runs, uint64_t *bails, uint64_t *comp, uint64_t *fail) {
     const JitSt *j = c->jit; *runs = j ? j->nruns : 0; *bails = j ? j->nbail : 0; *comp = j ? j->ncomp : 0; *fail = j ? j->nfail : 0;
+    if (j) fprintf(stderr, "[jit-gate] nofn=%llu mmu=%llu wsig=%llu vw=%llu tbi=%llu\n", (unsigned long long)j->gf[0], (unsigned long long)j->gf[1], (unsigned long long)j->gf[2], (unsigned long long)j->gf[3], (unsigned long long)j->gf[4]);
 }
 void a64_jit_stats(const A64 *c, uint64_t *runs, uint64_t *ops, uint64_t *built, uint64_t *dead) {
     const JitSt *j = c->jit; *runs = j ? j->runs : 0; *ops = j ? j->ops : 0; *built = j ? j->built : 0; *dead = j ? j->dead : 0;
@@ -1853,14 +1854,18 @@ static int jit_try(A64 *c, uint64_t limit) {
     for (;;) {
         int r;
 #ifdef JIT_X86
-        if (b->fn && b->mmu == (MMU_ON(c) ? 1u : 0u) && b->wsig == jit_ranges(c, NULL, NULL, NULL) && !c->vw_val && (!b->mmu || !((c->tcr_el1 >> 37) & 3))) {
+        if (b->fn && b->mmu == (MMU_ON(c) ? 1u : 0u) && b->wsig == jit_ranges(c, NULL, NULL, NULL) && !c->vw_val) {
             c->jit_g0 = c->jit_smc; c->pc_hist[c->pc_hist_i++ % A64_PC_HIST] = b->pc; j->nruns++;
             r = b->fn(c);
             if (r == 2) { j->nbail++; if (++b->bails > 40) b->fn = NULL; return 0; }
             j->ops += b->n;
-        } else
-#endif
+        } else {
+            if (!b->fn) j->gf[0]++; else if (b->mmu != (MMU_ON(c) ? 1u : 0u)) j->gf[1]++; else if (b->wsig != jit_ranges(c, NULL, NULL, NULL)) j->gf[2]++; else j->gf[3]++;
+            r = jit_run(c, j, b);
+        }
+#else
         r = jit_run(c, j, b);
+#endif
         if (r) return r < 0 ? -1 : 1;
         budget -= b->n;
         uint64_t tgt = c->pc;

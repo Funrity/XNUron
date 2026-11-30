@@ -123,6 +123,7 @@ static void x_cond(JX *x, int cc) {
 static void x_tlb(JX *x, unsigned n, int wr) {
     JXA *a = &x->a;
     if (x->mmu) {
+        x_mov_rr(a, 1, RDX, RAX); x_sh_ri(a, 1, 7, RDX, 55); x_alu_ri(a, 1, 0, RDX, 1); x_alu_ri(a, 1, 7, RDX, 1); x_miss(x, CC_A);   /* top byte not the sign extension of bit 55 (TBI tag or non-canonical): interpreter */
         x_mov_rr(a, 1, RDX, RAX); x_sh_ri(a, 1, 5, RDX, 12);
         x_mov_rr(a, 0, RCX, RDX); x_alu_ri(a, 0, 4, RCX, 255);
         x_mov_rr(a, 1, R9, RDX); x_bt_i(a, 1, 5, R9, 63);
