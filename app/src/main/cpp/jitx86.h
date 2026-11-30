@@ -70,7 +70,7 @@ static inline int x_here(JXA *a) { return (int)(a->p - a->base); }
 #define OFF_V ((int32_t)offsetof(A64, v))
 
 typedef struct { int at, ret; unsigned pend; uint32_t w; uint64_t ppc; } JMiss;
-typedef struct { JXA a; const A64 *c; uint64_t pb; int mmu; unsigned pend; uint64_t cur_ppc; uint32_t cur_w; JMiss miss[640]; int nmiss; int nw; uint64_t wlo[5], whi[5]; } JX;
+typedef struct { JXA a; const A64 *c; uint64_t pb; int mmu; unsigned pend; uint64_t cur_ppc; uint32_t cur_w; int hk; JMiss miss[640]; int nmiss; int nw; uint64_t wlo[5], whi[5]; } JX;
 
 /* a guest register as an x86 register; 32-bit when !w */
 static void g_ld(JX *x, int w, int T, int r, int spok) {
@@ -303,7 +303,27 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
             int jn = x_jcc8(a, o->a1 ? CC_AE : CC_B);   /* TBZ: taken when bit clear -> skip when CF=1 */
             x_end_pc(x, o->imm, 1); x_patch8_here(a, jn); x_end_pc(x, x->cur_ppc + 4, 1); return a->err ? -1 : 0;
         }
-        default: {   /* everything else: the interpreter's exec() */
+        case K_BR:
+            if (x->hk) goto gen_op;
+            g_ld(x, 1, RAX, o->rn, 0);
+            if (o->a1 == 1) { x_mov_ri(a, RCX, x->cur_ppc + 4); x_mov_mr(a, 1, RBX, OFF_X(30), RCX); }
+            x_mov_mr(a, 1, RBX, OFF_PC, RAX); x_flush_steps(x, 1); x_ret(x, 0); return a->err ? -1 : 0;
+        case K_MUL:
+            g_ld(x, sf, RAX, o->rn, 0); g_ld(x, sf, RCX, o->rm, 0); op_r(a, sf, 1, 0xAF, RAX, RCX);
+            g_ld(x, sf, RDX, o->a2, 0);
+            if (o->a1) { x_alu_rr(a, sf, 0x29, RDX, RAX); x_mov_rr(a, sf, RAX, RDX); } else x_alu_rr(a, sf, 0x01, RAX, RDX);
+            g_st(x, o->rd, RAX, 0); break;
+        case K_MULH:
+            g_ld(x, 1, RAX, o->rn, 0); g_ld(x, 1, RCX, o->rm, 0); op_r(a, 1, 0, 0xF7, o->a1 ? 4 : 5, RCX);
+            g_st(x, o->rd, RDX, 0); break;
+        case K_ADC:
+            g_ld(x, sf, RAX, o->rn, 0); g_ld(x, sf, RCX, o->rm, 0);
+            if (o->a1) x_not(a, sf, RCX);
+            op_m(a, 0, 0, 1, 0xB6, RDX, RBX, -1, 0, OFF_C); xb(a, 0x80); xb(a, 0xC2); xb(a, 0xFF);   /* movzx edx,[c]; add dl,-1: CF = ARM C */
+            x_alu_rr(a, sf, 0x11, RAX, RCX);
+            if (o->a2) x_flags_arith(x, 0);
+            g_st(x, o->rd, RAX, 0); break;
+        default: gen_op: {   /* everything else: the interpreter's exec() */
             x_flush_steps(x, 0); x->pend = 0;
             x_mov_rr(a, 1, RDI, RBX); x_mov_ri(a, RSI, b->w[k]); x_mov_ri(a, RDX, x->cur_ppc);
             x_mov_ri(a, RAX, (uint64_t)(uintptr_t)&jn_gen); xb(a, 0xFF); xb(a, 0xD0);   /* call rax */
