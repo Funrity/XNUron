@@ -1420,7 +1420,7 @@ int a64_add_device(A64 *c, const A64Dev *d) {
 enum { K_GEN = 0, K_NOP, K_ADDI, K_ADDR, K_LOGI, K_LOGR, K_MOVW, K_ADR, K_BF, K_CSEL, K_LDST, K_LDP, K_B, K_BL, K_BCOND, K_CBZ, K_TBZ, K_BR, K_MUL, K_MULH, K_ADC, K_ADDX, K_CCMP, K_SHV, K_UN1 };
 typedef struct { uint8_t k, rd, rn, rm, sf, a1, a2, a3; uint64_t imm, imm2; } JOp;
 typedef struct JBlk { uint64_t pc; const uint8_t *host; uint32_t n, w0, gen; uint16_t pv, *cpp; uint32_t w[JB_MAX]; uint16_t po[JB_MAX]; JOp op[JB_MAX]; uint64_t fpc, tp[2], nv[2]; uint8_t nl; struct JBlk *nx[2]; int (*fn)(A64 *); uint64_t wsig; uint8_t mmu; uint16_t bails; uint32_t cg; } JBlk;
-typedef struct { JBlk *tab; uint16_t *cnt, *cp; unsigned thr; int off; uint8_t wbsave[4096]; uint64_t runs, ops, built, dead, chained, flushes; JBlk *lb; int ls; uint64_t lt, lsteps, lver; uint8_t *cbuf; size_t cpos, ccap; uint32_t cgen; int nonat; uint64_t nruns, nbail, ncomp, nfail, gf[5]; } JitSt;
+typedef struct { JBlk *tab; uint16_t *cnt, *cp; unsigned thr; int off; uint8_t wbsave[4096]; uint64_t runs, ops, built, dead, chained, flushes; JBlk *lb; int ls; uint64_t lt, lsteps, lver; uint8_t *cbuf; size_t cpos, ccap; uint32_t cgen; const JBlk *lastb; int nonat; uint64_t nruns, nbail, ncomp, nfail, gf[5]; } JitSt;
 
 void a64_jit_free(A64 *c) { JitSt *j = c->jit; if (j) {
 #ifdef JIT_X86
@@ -1428,6 +1428,24 @@ void a64_jit_free(A64 *c) { JitSt *j = c->jit; if (j) {
 #endif
         free(j->tab); free(j->cnt); free(j->cp); free(j); c->jit = NULL; c->jit_cp = NULL; } }
 static uint64_t jn_hist[2048]; static int jn_hist_on = -1;
+/* crash diagnostics (SIGSEGV handler in boot_cli): where is the faulting rip relative to the JIT buffer, and which block was running */
+void a64_jit_crashinfo(const A64 *c, uint64_t rip, uint64_t addr) {
+    const JitSt *j = c->jit;
+    fprintf(stderr, "[crash] fault addr=%#llx rip=%#llx steps=%llu guest pc=%#llx\n", (unsigned long long)addr, (unsigned long long)rip, (unsigned long long)c->steps, (unsigned long long)c->pc);
+#ifdef JIT_X86
+    if (j && j->cbuf) {
+        fprintf(stderr, "[crash] jit buffer %p..%p, rip offset %lld\n", (void *)j->cbuf, (void *)(j->cbuf + j->ccap), (long long)(rip - (uint64_t)(uintptr_t)j->cbuf));
+        const JBlk *b = j->lastb;
+        if (b) {
+            fprintf(stderr, "[crash] last native block pc=%#llx n=%u fn=%p fn-offset=%lld words:", (unsigned long long)b->pc, b->n, (void *)b->fn, (long long)((const uint8_t *)b->fn - j->cbuf));
+            for (unsigned k = 0; k < b->n; k++) fprintf(stderr, " %08x", b->w[k]);
+            fprintf(stderr, "\n[crash] code:");
+            if (b->fn) for (int k = 0; k < 600; k++) fprintf(stderr, "%02x", ((const uint8_t *)b->fn)[k]);
+            fprintf(stderr, "\n");
+        }
+    }
+#endif
+}
 void a64_jit_nstats(const A64 *c, uint64_t *runs, uint64_t *bails, uint64_t *comp, uint64_t *fail) {
     const JitSt *j = c->jit; *runs = j ? j->nruns : 0; *bails = j ? j->nbail : 0; *comp = j ? j->ncomp : 0; *fail = j ? j->nfail : 0;
     if (jn_hist_on > 0) { uint64_t tot = 0; for (int k = 0; k < 2048; k++) tot += jn_hist[k]; fprintf(stderr, "[jit-gen] exec() calls from native blocks=%llu; top opcode classes (w>>21):", (unsigned long long)tot); for (int r = 0; r < 14; r++) { int bi = 0; for (int k = 1; k < 2048; k++) if (jn_hist[k] > jn_hist[bi]) bi = k; if (!jn_hist[bi]) break; fprintf(stderr, " %03x:%.1f%%", bi, 100.0 * jn_hist[bi] / tot); jn_hist[bi] = 0; } fprintf(stderr, "\n"); }
@@ -1926,7 +1944,7 @@ static int jit_try(A64 *c, uint64_t limit) {
 #ifdef JIT_X86
         if (b->cg != j->cgen && b->n) jit_compile(c, j, b, ws0);
         if (b->fn && b->mmu == mm0 && b->wsig == ws0 && !c->vw_val) {
-            c->jit_g0 = c->jit_smc; c->pc_hist[c->pc_hist_i++ % A64_PC_HIST] = b->pc; j->nruns++;
+            j->lastb = b; c->jit_g0 = c->jit_smc; c->pc_hist[c->pc_hist_i++ % A64_PC_HIST] = b->pc; j->nruns++;
             r = b->fn(c);
             if (r == 2) { j->nbail++; if (++b->bails > 40) b->fn = NULL; return 0; }
             j->ops += b->n;

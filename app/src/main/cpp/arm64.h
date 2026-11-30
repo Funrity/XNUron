@@ -161,6 +161,7 @@ int  a64_add_device(A64 *c, const A64Dev *d);   /* 0 ok, -1 table full/overlap *
  * wake the core until a device raises IRQ or time advances), _FAULT (c->err). */
 int a64_run(A64 *c, uint64_t max_steps);
 void a64_jit_free(A64 *c);
+void a64_jit_crashinfo(const A64 *c, uint64_t rip, uint64_t addr);
 void a64_jit_nstats(const A64 *c, uint64_t *runs, uint64_t *bails, uint64_t *comp, uint64_t *fail);
 /* 0.4.712 block-cache statistics: blocks executed, instructions executed through blocks, blocks built, 'dead' entries (first instruction not eligible) */
 void a64_jit_stats(const A64 *c, uint64_t *runs, uint64_t *ops, uint64_t *built, uint64_t *dead);

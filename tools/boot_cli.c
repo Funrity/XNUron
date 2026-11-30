@@ -1,6 +1,7 @@
 /* Headless runner: the same C sources as the APK, no phone needed.  Usage: boot_cli <ipsw.zip> [max_million_steps]
  * Runs the experimental boot attempt exactly like the app does (a64_attempt_ipsw + a64m_run) and prints the whole log
  * (boot log, kernel output, stop report) to stdout.  Nothing is faked: same stop reasons as on the phone. */
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +9,19 @@
 #include "attempt.h"
 #include "machine.h"
 #include "arm64.h"
+#include <signal.h>
+#include <ucontext.h>
+static A64 *g_cpu;
+static void on_segv(int sig, siginfo_t *si, void *uc) {
+    (void)sig; uint64_t rip = 0;
+#if defined(__x86_64__)
+    rip = (uint64_t)((ucontext_t *)uc)->uc_mcontext.gregs[REG_RIP];
+#else
+    (void)uc;
+#endif
+    if (g_cpu) a64_jit_crashinfo(g_cpu, rip, (uint64_t)(uintptr_t)si->si_addr);
+    fflush(stderr); _exit(139);
+}
 static int file_read(void *ud, uint64_t off, void *buf, size_t len) {
     FILE *f = ud; if (fseeko(f, (off_t)off, SEEK_SET)) return -1; return fread(buf, 1, len, f) == len ? 0 : -1;
 }
@@ -18,6 +32,7 @@ int main(int argc, char **argv) {
     uint64_t maxm = argc > 2 ? strtoull(argv[2], 0, 10) : 4000;
     A64Machine *m = a64_attempt_ipsw(file_read, f, sz); if (!m) { fprintf(stderr, "out of memory\n"); return 2; }
     uint64_t steps = 0; A64MState st; clock_t t0 = clock(), tp = t0; uint64_t ph = 0, pm = 0;
+    { struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = on_segv; sa.sa_flags = SA_SIGINFO; sigaction(SIGSEGV, &sa, NULL); g_cpu = a64m_cpu(m); }
     { const char *hp = getenv("XN_HIST_PC"); if (hp) a64m_cpu(m)->hist_pc = strtoull(hp, 0, 16); } a64m_cpu(m)->cr_on = 1; a64m_cpu(m)->snap_pc = 0xfffffff007a44164ull;   /* 0.4.138 diagnostic; 0.4.212: snapshot at the first entry of panic() */
     /* 0.4.706 sampling profiler (XN_SAMPLE=1): runs in odd slices of 1009 steps and records the PC; aggregated per kernel function entry (nearest preceding PACIBSP) or per 256-byte EL0 block */
     struct { uint64_t key; uint64_t n; int el; } *sp = NULL; const unsigned SPN = 1u << 18; uint64_t nsamp = 0, el0s = 0, idles = 0; unsigned slice = 200000;
