@@ -1417,7 +1417,7 @@ int a64_add_device(A64 *c, const A64Dev *d) {
  * ---------------------------------------------------------------------------------------------- */
 #define JB_MAX 32
 #define JB_BITS 14
-enum { K_GEN = 0, K_NOP, K_ADDI, K_ADDR, K_LOGI, K_LOGR, K_MOVW, K_ADR, K_BF, K_CSEL, K_LDST, K_LDP, K_B, K_BL, K_BCOND, K_CBZ, K_TBZ, K_BR, K_MUL, K_MULH, K_ADC };
+enum { K_GEN = 0, K_NOP, K_ADDI, K_ADDR, K_LOGI, K_LOGR, K_MOVW, K_ADR, K_BF, K_CSEL, K_LDST, K_LDP, K_B, K_BL, K_BCOND, K_CBZ, K_TBZ, K_BR, K_MUL, K_MULH, K_ADC, K_ADDX, K_CCMP, K_SHV, K_UN1 };
 typedef struct { uint8_t k, rd, rn, rm, sf, a1, a2, a3; uint64_t imm, imm2; } JOp;
 typedef struct JBlk { uint64_t pc; const uint8_t *host; uint32_t n, w0, gen; uint16_t pv, *cpp; uint32_t w[JB_MAX]; uint16_t po[JB_MAX]; JOp op[JB_MAX]; uint64_t fpc, tp[2], nv[2]; uint8_t nl; struct JBlk *nx[2]; int (*fn)(A64 *); uint64_t wsig; uint8_t mmu; uint16_t bails; uint32_t cg; } JBlk;
 typedef struct { JBlk *tab; uint16_t *cnt, *cp; unsigned thr; int off; uint8_t wbsave[4096]; uint64_t runs, ops, built, dead, chained, flushes; JBlk *lb; int ls; uint64_t lt, lsteps, lver; uint8_t *cbuf; size_t cpos, ccap; uint32_t cgen; int nonat; uint64_t nruns, nbail, ncomp, nfail, gf[5]; } JitSt;
@@ -1529,8 +1529,12 @@ static void jit_decode(uint32_t i, uint64_t pc, JOp *o) {
                 if (t == 3) return;
                 o->k = K_ADDR; o->a1 = (i >> 30) & 1; o->a2 = (i >> 29) & 1; o->a3 = (uint8_t)t; o->imm = (uint64_t)amt; return;
             }
+            if (!((i >> 22) & 3) && ((i >> 10) & 7) <= 4) { o->k = K_ADDX; o->a1 = (i >> 30) & 1; o->a2 = (i >> 29) & 1; o->a3 = (i >> 13) & 7; o->imm = (i >> 10) & 7; }   /* add/sub extended register */
             return;
         }
+        if ((i & 0x3FE00410u) == 0x3A400000u) { o->k = K_CCMP; o->a1 = (i >> 30) & 1; o->a2 = i & 15; o->a3 = (i >> 12) & 15; o->imm = (i >> 11) & 1; return; }   /* CCMP/CCMN: rm = rm or imm5 */
+        if ((i & 0x5FE0F000u) == 0x1AC02000u) { o->k = K_SHV; o->a1 = (i >> 10) & 3; return; }                                             /* LSLV LSRV ASRV RORV */
+        if ((i & 0x5FFFE000u) == 0x5AC00000u) { unsigned op = (i >> 10) & 63; if ((!sf && op == 2) || (sf && op == 3) || op == 4) { o->k = K_UN1; o->a1 = (uint8_t)op; } return; }   /* REV, CLZ */
         if ((i & 0x1FE0FC00u) == 0x1A000000u) { o->k = K_ADC; o->a1 = (i >> 30) & 1; o->a2 = (i >> 29) & 1; return; }          /* ADC/ADCS/SBC/SBCS */
         if ((i & 0x7FE08000u) == 0x1B000000u) { o->k = K_MUL; o->a1 = (i >> 15) & 1; o->a2 = (i >> 10) & 31; return; }          /* MADD/MSUB (MUL, MNEG) */
         if ((i & 0xFF608000u) == 0x9B400000u && ((i >> 10) & 31) == 31) { o->k = K_MULH; o->a1 = (i >> 23) & 1; return; }          /* SMULH/UMULH */
@@ -1712,10 +1716,36 @@ static inline int jit_run(A64 *c, JitSt *j, const JBlk *b) {
         case K_CBZ: { uint64_t v = R(c, o->rd, false); if (!sf) v &= M32; c->pc = ((v == 0) != (bool)o->a1) ? o->imm : ppc + 4; c->steps++; JEXIT(0); }
         case K_TBZ: { bool set = (R(c, o->rd, false) >> o->a2) & 1; c->pc = (set == (bool)o->a1) ? o->imm : ppc + 4; c->steps++; JEXIT(0); }
         case K_BR: {
-            if (c->cap_pc || c->wpc[0] || c->wpc[1] || c->wpc[2] || c->wpc[3]) goto gen;   /* RET/BR diagnostics live in exec() */
+            if (c->wpc[0] == ppc || c->wpc[1] == ppc || c->wpc[2] == ppc || c->wpc[3] == ppc) goto gen;   /* the watched indirect calls stay in exec() */
             uint64_t t = R(c, o->rn, false);
+            if (o->a1 == 2 && c->cap_pc) { c->ret_pc[c->ret_i & 511] = ppc; c->ret_x0[c->ret_i & 511] = c->x[0]; c->ret_i++; }
             if (o->a1 == 1) c->x[30] = ppc + 4;
             c->pc = t; c->steps++; JEXIT(0);
+        }
+        case K_ADDX: {
+            uint64_t b2 = extend_reg(R(c, o->rm, false), (int)o->a3, (int)o->imm), a = R(c, o->rn, true);
+            uint64_t r = o->a1 ? addc(c, a, ~b2, 1, sf, o->a2) : addc(c, a, b2, 0, sf, o->a2);
+            W(c, o->rd, r, !o->a2); break;
+        }
+        case K_CCMP: {
+            if (cond(c, o->a3)) {
+                uint64_t a = R(c, o->rn, false), b2 = o->imm ? (uint64_t)o->rm : R(c, o->rm, false);
+                if (o->a1) addc(c, a, ~b2, 1, sf, true); else addc(c, a, b2, 0, sf, true);
+            } else { c->n = (o->a2 >> 3) & 1; c->z = (o->a2 >> 2) & 1; c->c = (o->a2 >> 1) & 1; c->v = o->a2 & 1; }
+            break;
+        }
+        case K_SHV: {
+            uint64_t v = R(c, o->rn, false), s = R(c, o->rm, false), r; unsigned ds = sf ? 64 : 32; s &= ds - 1;
+            if (!sf) v &= M32;
+            switch (o->a1) { case 0: r = v << s; break; case 1: r = v >> s; break; case 2: r = sf ? (uint64_t)((int64_t)v >> s) : (uint64_t)((int32_t)v >> s); break; default: r = s ? ((v >> s) | (v << (ds - s))) : v; }
+            if (!sf) r &= M32;
+            W(c, o->rd, r, false); break;
+        }
+        case K_UN1: {
+            uint64_t v = R(c, o->rn, false), r;
+            if (o->a1 == 4) r = sf ? (v ? (uint64_t)__builtin_clzll(v) : 64) : ((uint32_t)v ? (uint64_t)__builtin_clz((uint32_t)v) : 32);
+            else r = sf ? __builtin_bswap64(v) : __builtin_bswap32((uint32_t)v);
+            W(c, o->rd, r, false); break;
         }
         case K_MUL: {
             uint64_t p = R(c, o->rn, false) * R(c, o->rm, false), a = R(c, o->a2, false);
@@ -1776,7 +1806,7 @@ static uint64_t jit_ranges(const A64 *c, uint64_t *lo, uint64_t *hi, int *nw) {
         for (int k = 0; k < 5; k++) if (H[k]) { if (lo) { lo[n] = L[k]; hi[n] = H[k]; } n++; sg = (sg ^ L[k] ^ (H[k] << 1)) * 0x9E3779B97F4A7C15ull + (uint64_t)k + 1; }
         sg |= 1;
     }
-    if (c->cap_pc || c->wpc[0] || c->wpc[1] || c->wpc[2] || c->wpc[3]) sg = (sg ^ 0xB5297A4D3F1E9C61ull) | 1;   /* RET/BR diagnostics armed: those instructions stay in exec() */
+    sg = (sg ^ (c->cap_pc ? 0xB5297A4D3F1E9C61ull : 0x1234567ull) ^ c->wpc[0] ^ (c->wpc[1] << 1) ^ (c->wpc[2] << 2) ^ (c->wpc[3] << 3)) * 0x9E3779B97F4A7C15ull | 1;   /* RET ring / watched BR pcs are baked into native blocks */
     if (nw) *nw = n;
     return sg;
 }
@@ -1789,7 +1819,7 @@ static void jit_compile(A64 *c, JitSt *j, JBlk *b, uint64_t ws) {
     JX *x = jx_buf;
     x->a.base = x->a.p = j->cbuf + j->cpos; x->a.end = j->cbuf + j->ccap; x->a.err = 0;
     x->c = c; x->pb = b->pc & ~0xfffull; x->mmu = MMU_ON(c) ? 1 : 0; x->pend = 0; x->nmiss = 0; x->cur_ppc = b->pc;
-    jit_ranges(c, x->wlo, x->whi, &x->nw); x->hk = (c->cap_pc || c->wpc[0] || c->wpc[1] || c->wpc[2] || c->wpc[3]);
+    jit_ranges(c, x->wlo, x->whi, &x->nw); x->hk = c->cap_pc != 0; for (int wi = 0; wi < 4; wi++) x->wpc[wi] = c->wpc[wi];
     int r = jx_emit(x, b, b->n, 0);
     if (r || x->a.err) { j->nfail++; return; }
     for (int k = 0; k < x->nmiss; k++) {   /* slow path: run this one instruction through exec() and go on in the block */

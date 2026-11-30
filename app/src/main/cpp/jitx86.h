@@ -70,7 +70,7 @@ static inline int x_here(JXA *a) { return (int)(a->p - a->base); }
 #define OFF_V ((int32_t)offsetof(A64, v))
 
 typedef struct { int at, ret; unsigned pend; uint32_t w; uint64_t ppc; } JMiss;
-typedef struct { JXA a; const A64 *c; uint64_t pb; int mmu; unsigned pend; uint64_t cur_ppc; uint32_t cur_w; int hk; JMiss miss[640]; int nmiss; int nw; uint64_t wlo[5], whi[5]; } JX;
+typedef struct { JXA a; const A64 *c; uint64_t pb; int mmu; unsigned pend; uint64_t cur_ppc; uint32_t cur_w; int hk; uint64_t wpc[4]; JMiss miss[640]; int nmiss; int nw; uint64_t wlo[5], whi[5]; } JX;
 
 /* a guest register as an x86 register; 32-bit when !w */
 static void g_ld(JX *x, int w, int T, int r, int spok) {
@@ -304,10 +304,54 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
             x_end_pc(x, o->imm, 1); x_patch8_here(a, jn); x_end_pc(x, x->cur_ppc + 4, 1); return a->err ? -1 : 0;
         }
         case K_BR:
-            if (x->hk) goto gen_op;
+            if (x->cur_ppc == x->wpc[0] || x->cur_ppc == x->wpc[1] || x->cur_ppc == x->wpc[2] || x->cur_ppc == x->wpc[3]) goto gen_op;
             g_ld(x, 1, RAX, o->rn, 0);
+            if (o->a1 == 2 && x->hk) {   /* diagnostic ring of RETs: ret_pc[ret_i & 511] = pc, ret_x0[..] = x0, ret_i++ */
+                x_mov_rm(a, 0, RCX, RBX, (int32_t)offsetof(A64, ret_i)); x_alu_ri(a, 0, 4, RCX, 511);
+                x_mov_ri(a, RDX, x->cur_ppc); op_m(a, 0, 1, 0, 0x89, RDX, RBX, RCX, 3, (int32_t)offsetof(A64, ret_pc));
+                x_mov_rm(a, 1, RDX, RBX, OFF_X(0)); op_m(a, 0, 1, 0, 0x89, RDX, RBX, RCX, 3, (int32_t)offsetof(A64, ret_x0));
+                op_m(a, 0, 0, 0, 0x83, 0, RBX, -1, 0, (int32_t)offsetof(A64, ret_i)); xb(a, 1);
+            }
             if (o->a1 == 1) { x_mov_ri(a, RCX, x->cur_ppc + 4); x_mov_mr(a, 1, RBX, OFF_X(30), RCX); }
             x_mov_mr(a, 1, RBX, OFF_PC, RAX); x_flush_steps(x, 1); x_ret(x, 0); return a->err ? -1 : 0;
+        case K_ADDX: {
+            g_ld(x, 1, RCX, o->rm, 0);
+            switch (o->a3) {
+            case 0: op_r(a, 0, 1, 0xB6, RCX, RCX); break;
+            case 1: op_r(a, 0, 1, 0xB7, RCX, RCX); break;
+            case 2: x_mov_rr(a, 0, RCX, RCX); break;
+            case 4: op_r(a, 1, 1, 0xBE, RCX, RCX); break;
+            case 5: op_r(a, 1, 1, 0xBF, RCX, RCX); break;
+            case 6: op_r(a, 1, 0, 0x63, RCX, RCX); break;
+            default: break;
+            }
+            if (o->imm) x_sh_ri(a, 1, 4, RCX, (int)o->imm);
+            g_ld(x, sf, RAX, o->rn, 1);
+            x_alu_rr(a, sf, o->a1 ? 0x29 : 0x01, RAX, RCX);
+            if (o->a2) x_flags_arith(x, o->a1);
+            g_st(x, o->rd, RAX, !o->a2); break;
+        }
+        case K_CCMP: {
+            x_cond(x, o->a3); x_alu_rr(a, 0, 0x85, RDX, RDX); int jz = x_jcc8(a, CC_E);
+            g_ld(x, sf, RAX, o->rn, 0);
+            if (o->imm) x_mov_ri(a, RCX, o->rm); else g_ld(x, sf, RCX, o->rm, 0);
+            x_alu_rr(a, sf, o->a1 ? 0x39 : 0x01, RAX, RCX);
+            x_flags_arith(x, o->a1);
+            int je = x_jmp32(a); x_patch8_here(a, jz);
+            x_movb_i(x, OFF_N, (o->a2 >> 3) & 1); x_movb_i(x, OFF_Z, (o->a2 >> 2) & 1); x_movb_i(x, OFF_C, (o->a2 >> 1) & 1); x_movb_i(x, OFF_V, o->a2 & 1);
+            x_patch32(a, je, x_here(a)); break;
+        }
+        case K_SHV:
+            g_ld(x, sf, RAX, o->rn, 0); g_ld(x, 0, RCX, o->rm, 0);
+            op_r(a, sf, 0, 0xD3, o->a1 == 0 ? 4 : o->a1 == 1 ? 5 : o->a1 == 2 ? 7 : 1, RAX);   /* shl/shr/sar/ror rax,cl: the CPU masks cl to the operand size, as ARM does */
+            g_st(x, o->rd, RAX, 0); break;
+        case K_UN1:
+            g_ld(x, sf, RAX, o->rn, 0);
+            if (o->a1 == 4) {
+                op_r(a, sf, 1, 0xBD, RCX, RAX); x_mov_ri(a, RDX, sf ? ~0ull : 0xFFFFFFFFull); x_cmov(a, sf, CC_E, RCX, RDX);
+                x_mov_ri(a, RAX, sf ? 63 : 31); x_alu_rr(a, sf, 0x29, RAX, RCX);
+            } else { xrex(a, sf, 0, -1, RAX, 0); xb(a, 0x0F); xb(a, 0xC8); }   /* bswap */
+            g_st(x, o->rd, RAX, 0); break;
         case K_MUL:
             g_ld(x, sf, RAX, o->rn, 0); g_ld(x, sf, RCX, o->rm, 0); op_r(a, sf, 1, 0xAF, RAX, RCX);
             g_ld(x, sf, RDX, o->a2, 0);
