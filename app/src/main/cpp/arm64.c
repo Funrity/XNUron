@@ -898,7 +898,15 @@ static int exec_sys(A64 *c, uint32_t i, uint64_t *next) {
             return 0;
         }
         if (scrn == 8) tlb_flush(c);
-        if (scrn == 7 && scrm == 5) { c->jit_gen++; c->jit_ver++; }   /* IC IALLU / IC IVAU: compiled blocks are dropped */
+        if (scrn == 7 && (scrm == 5 || scrm == 1)) {   /* IC IALLU / IALLUIS / IVAU */
+            if (sop1 == 3 && scrm == 5 && sop2 == 1 && c->jit_cp) {   /* by address: only that page's blocks are re-validated (the kernel issues these ~30000 times per 1G steps) */
+                uint64_t va = R(c, rt, false), pa = va;
+                if (!MMU_ON(c) || xlate(c, va, &pa) < 0) {
+                    uint8_t *pp = ptr(c, pa, 1);
+                    if (pp) { size_t pi = (size_t)(pp - c->mem) >> 12; if (c->jit_cp[pi]) { uint16_t v = (uint16_t)(c->jit_cp[pi] + 1); c->jit_cp[pi] = v ? v : 1; } }
+                }
+            } else { c->jit_gen++; c->jit_ver++; }   /* whole instruction cache: all compiled blocks are re-validated */
+        }
         return 0;
     }
     if ((i & 0xFFE00000u) == 0xD5200000u && (i & 0x00100000u) == 0) return undef(c, i); /* SYSL */
