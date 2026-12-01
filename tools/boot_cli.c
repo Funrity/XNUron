@@ -10,7 +10,9 @@
 #include "machine.h"
 #include "arm64.h"
 #include <signal.h>
+#include <dlfcn.h>
 #include <ucontext.h>
+int main(int, char **);
 static A64 *g_cpu;
 static void on_segv(int sig, siginfo_t *si, void *uc) {
     (void)sig; uint64_t rip = 0;
@@ -19,6 +21,7 @@ static void on_segv(int sig, siginfo_t *si, void *uc) {
 #else
     (void)uc;
 #endif
+    { Dl_info di; if (dladdr((void *)main, &di) && di.dli_fbase) fprintf(stderr, "[crash] binary-offset=0x%llx\n", (unsigned long long)(rip - (uint64_t)(uintptr_t)di.dli_fbase)); }
     if (g_cpu) a64_jit_crashinfo(g_cpu, rip, (uint64_t)(uintptr_t)si->si_addr);
     fflush(stderr); _exit(139);
 }

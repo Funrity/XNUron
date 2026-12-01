@@ -93,6 +93,7 @@ jobs:
           [ -s ab.txt ] && cat ab.txt >> boot.err || true
           if [ "${{ inputs.profile }}" = true ] && [ -f gmon.out ]; then echo "=== gprof flat profile ===" >> boot.err; gprof -b -p -z boot_cli gmon.out 2>/dev/null | head -45 >> boot.err; fi
           cat boot.err; wc -c boot.log
+          python3 tools/symbolize_crash.py boot.err boot_cli || true
       - name: "IPSW report (read-only; names, sizes, KBAG presence)"
         run: python3 tools/ipsw_report.py ipsw.zip > ipsw.txt 2>&1 || true
       - uses: actions/upload-artifact@v4

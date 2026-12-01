@@ -1433,6 +1433,7 @@ void a64_jit_crashinfo(const A64 *c, uint64_t rip, uint64_t addr) {
     const JitSt *j = c->jit;
     fprintf(stderr, "[crash] fault addr=%#llx rip=%#llx steps=%llu guest pc=%#llx\n", (unsigned long long)addr, (unsigned long long)rip, (unsigned long long)c->steps, (unsigned long long)c->pc);
 #ifdef JIT_X86
+    fprintf(stderr, "[crash] jit=%p\n", (const void *)j); fflush(stderr);
     if (j && j->cbuf) {
         fprintf(stderr, "[crash] jit buffer %p..%p, rip offset %lld\n", (void *)j->cbuf, (void *)(j->cbuf + j->ccap), (long long)(rip - (uint64_t)(uintptr_t)j->cbuf));
         const JBlk *b = j->lastb;
@@ -1440,7 +1441,7 @@ void a64_jit_crashinfo(const A64 *c, uint64_t rip, uint64_t addr) {
             fprintf(stderr, "[crash] last native block pc=%#llx n=%u fn=%p fn-offset=%lld words:", (unsigned long long)b->pc, b->n, (void *)b->fn, (long long)((const uint8_t *)b->fn - j->cbuf));
             for (unsigned k = 0; k < b->n; k++) fprintf(stderr, " %08x", b->w[k]);
             fprintf(stderr, "\n[crash] code:");
-            if (b->fn) for (int k = 0; k < 600; k++) fprintf(stderr, "%02x", ((const uint8_t *)b->fn)[k]);
+            if (b->fn) for (int k = 0; k < 600 && (const uint8_t *)b->fn + k < j->cbuf + j->ccap; k++) fprintf(stderr, "%02x", ((const uint8_t *)b->fn)[k]);
             fprintf(stderr, "\n");
         }
     }
