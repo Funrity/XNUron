@@ -4,7 +4,7 @@
  *    2 = bail: the instruction at c->pc must be interpreted (soft-TLB miss, MMIO, code page ...)   -1 = fatal
  * Guest registers stay in the A64 structure (rbx = c); ALU work is done in scratch registers (rax rcx rdx rsi rdi r8-r11).
  * Everything that is not a hot, simple instruction is executed by calling exec() through jn_gen(), so semantics are those of the interpreter. */
-#if defined(__x86_64__) && defined(__linux__)
+#if defined(__x86_64__) && defined(__linux__) && !defined(JIT_NO_X86)
 #define JIT_X86 1
 #include <sys/mman.h>
 #include <stddef.h>

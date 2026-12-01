@@ -1420,9 +1420,14 @@ enum { K_GEN = 0, K_NOP, K_ADDI, K_ADDR, K_LOGI, K_LOGR, K_MOVW, K_ADR, K_BF, K_
 typedef struct { uint8_t k, rd, rn, rm, sf, a1, a2, a3; uint64_t imm, imm2; } JOp;
 typedef struct JBlk { uint64_t pc; const uint8_t *host; uint32_t n, w0, gen; uint16_t pv, *cpp; uint32_t w[JB_MAX]; uint16_t po[JB_MAX]; JOp op[JB_MAX]; uint64_t fpc, tp[2], nv[2]; uint8_t nl; struct JBlk *nx[2]; int (*fn)(A64 *); uint64_t wsig; uint8_t mmu; uint16_t bails; uint32_t cg; } JBlk;
 typedef struct { JBlk *tab; uint16_t *cnt, *cp; unsigned thr; int off; uint8_t wbsave[4096]; uint64_t runs, ops, built, dead, chained, flushes; JBlk *lb; int ls; uint64_t lt, lsteps, lver; uint8_t *cbuf; size_t cpos, ccap; uint32_t cgen; const JBlk *lastb; int nonat; uint64_t nruns, nbail, ncomp, nfail, gf[5]; } JitSt;
+#include "jitx86.h"
+#include "jita64.h"
+#if defined(JIT_X86) || defined(JIT_A64)
+#define JIT_NATIVE 1
+#endif
 
 void a64_jit_free(A64 *c) { JitSt *j = c->jit; if (j) {
-#ifdef JIT_X86
+#ifdef JIT_NATIVE
         if (j->cbuf) munmap(j->cbuf, j->ccap);
 #endif
         free(j->tab); free(j->cnt); free(j->cp); free(j); c->jit = NULL; c->jit_cp = NULL; } }
@@ -1431,7 +1436,7 @@ static uint64_t jn_hist[2048]; static int jn_hist_on = -1; static uint32_t *jn_h
 void a64_jit_crashinfo(const A64 *c, uint64_t rip, uint64_t addr) {
     const JitSt *j = c->jit;
     fprintf(stderr, "[crash] fault addr=%#llx rip=%#llx steps=%llu guest pc=%#llx\n", (unsigned long long)addr, (unsigned long long)rip, (unsigned long long)c->steps, (unsigned long long)c->pc);
-#ifdef JIT_X86
+#ifdef JIT_NATIVE
     fprintf(stderr, "[crash] jit=%p\n", (const void *)j); fflush(stderr);
     if (j && j->cbuf) {
         fprintf(stderr, "[crash] jit buffer %p..%p, rip offset %lld\n", (void *)j->cbuf, (void *)(j->cbuf + j->ccap), (long long)(rip - (uint64_t)(uintptr_t)j->cbuf));
@@ -1455,7 +1460,6 @@ void a64_jit_nstats(const A64 *c, uint64_t *runs, uint64_t *bails, uint64_t *com
 void a64_jit_stats(const A64 *c, uint64_t *runs, uint64_t *ops, uint64_t *built, uint64_t *dead) {
     const JitSt *j = c->jit; *runs = j ? j->runs : 0; *ops = j ? j->ops : 0; *built = j ? j->built : 0; *dead = j ? j->dead : 0;
 }
-#include "jitx86.h"
 static JitSt *jit_get(A64 *c) {
     JitSt *j = c->jit;
     if (j) return j;
@@ -1464,7 +1468,7 @@ static JitSt *jit_get(A64 *c) {
     const char *t = getenv("XN_JIT_THR");
     j->thr = t ? (unsigned)strtoul(t, 0, 10) : 24; if (!j->thr) j->thr = 1;
     j->off = getenv("XN_NOJIT") != NULL;
-#ifdef JIT_X86
+#ifdef JIT_NATIVE
     j->nonat = getenv("XN_NONAT") != NULL;
     if (!j->off && !j->nonat) { j->ccap = getenv("XN_JIT_CAPK") ? (size_t)strtoul(getenv("XN_JIT_CAPK"), 0, 10) << 10 : (size_t)64 << 20; void *m = mmap(NULL, j->ccap, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); if (m == MAP_FAILED) j->nonat = 1; else j->cbuf = m; }
 #else
@@ -1836,7 +1840,7 @@ static inline int jit_run(A64 *c, JitSt *j, const JBlk *b) {
 }
 #undef JEXIT
 
-#ifdef JIT_X86
+#ifdef JIT_NATIVE
 static int jn_gen(A64 *c, uint32_t w, uint64_t ppc) {
     if (__builtin_expect(jn_hist_on != 0, 0)) { if (jn_hist_on < 0) jn_hist_on = getenv("XN_JIT_HIST") != NULL; if (jn_hist_on) { jn_hist[w >> 21]++; if (!jn_h2) jn_h2 = calloc((size_t)1 << 22, 4); if (jn_h2) jn_h2[(w & 0xFFFFFC00u) >> 10]++; } }
     c->pc = ppc;
@@ -1860,6 +1864,7 @@ static uint64_t jit_ranges(const A64 *c, uint64_t *lo, uint64_t *hi, int *nw) {
     if (nw) *nw = n;
     return sg;
 }
+#ifdef JIT_X86
 static JX *jx_buf;
 static void jit_compile(A64 *c, JitSt *j, JBlk *b, uint64_t ws) {
     b->fn = NULL; b->cg = j->cgen;
@@ -1889,6 +1894,40 @@ static void jit_compile(A64 *c, JitSt *j, JBlk *b, uint64_t ws) {
     b->fn = (int (*)(A64 *))(void *)x->a.base; b->mmu = x->mmu; b->wsig = ws;
     j->cpos += (len + 15) & ~(size_t)15; j->ncomp++;
 }
+#else
+static JA *ja_buf;
+static void jit_compile(A64 *c, JitSt *j, JBlk *b, uint64_t ws) {
+    b->fn = NULL; b->cg = j->cgen;
+    if (j->nonat || !j->cbuf) return;
+    if (j->cpos + 65536 > j->ccap) { j->cpos = 0; j->cgen++; b->cg = j->cgen; }
+    if (!ja_buf) { ja_buf = calloc(1, sizeof *ja_buf); if (!ja_buf) { j->nonat = 1; return; } }
+    JA *x = ja_buf;
+    x->a.base = x->a.p = (uint32_t *)(void *)(j->cbuf + j->cpos); x->a.end = (uint32_t *)(void *)(j->cbuf + j->ccap); x->a.err = 0;
+    x->c = c; x->pb = b->pc & ~0xfffull; x->mmu = MMU_ON(c) ? 1 : 0; x->pend = 0; x->nmiss = 0; x->cur_ppc = b->pc;
+    jit_ranges(c, x->wlo, x->whi, &x->nw); x->hk = c->cap_pc != 0; for (int wi = 0; wi < 4; wi++) x->wpc[wi] = c->wpc[wi];
+    int r = ja_emit(x, b, b->n);
+    if (r || x->a.err) { j->nfail++; return; }
+    for (int k = 0; k < x->nmiss; k++) {   /* slow path: one instruction through exec(), then back into the block */
+        const JAMiss *m = &x->miss[k]; JAA *a = &x->a;
+        a_patch(a, m->at, ahere(a));
+        if (m->pend) { a_ldrx(a, 1, AO_STEPS); a_addi(a, 1, 1, m->pend); a_strx(a, 1, AO_STEPS); }
+        a_mov(a, 0, 19); a_movi(a, 1, m->w); a_movi(a, 2, m->ppc);
+        a_movi(a, 16, (uint64_t)(uintptr_t)&jn_gen); a_blr(a, 16);
+        int jz = a_cbz(a, 0, 0, 0); ae(a, 0xA8C17BF3u); a_ret(a); a_patch_here(a, jz);
+        a_ldrx(a, 1, AO_STEPS); a_subi(a, 1, 1, m->pend + 1); a_strx(a, 1, AO_STEPS);
+        int jm = a_b(a); a_patch(a, jm, m->ret);
+    }
+    if (x->a.err) { j->nfail++; return; }
+    size_t len = (size_t)((uint8_t *)x->a.p - (uint8_t *)x->a.base);
+    if (getenv("XN_JIT_A64DUMP")) { fprintf(stderr, "A64BLK %#llx guest:", (unsigned long long)b->pc); for (unsigned t = 0; t < b->n; t++) fprintf(stderr, " %08x", b->w[t]); fprintf(stderr, "\nA64CODE"); for (const uint32_t *q = x->a.base; q < x->a.p; q++) fprintf(stderr, " %08x", *q); fprintf(stderr, "\n"); }
+#ifndef __aarch64__
+    return;   /* forced offline build on another host: code is only inspected, never run */
+#endif
+    __builtin___clear_cache((char *)x->a.base, (char *)x->a.p);
+    b->fn = (int (*)(A64 *))(void *)x->a.base; b->mmu = x->mmu; b->wsig = ws;
+    j->cpos += (len + 15) & ~(size_t)15; j->ncomp++;
+}
+#endif
 #endif
 static int jit_try(A64 *c, uint64_t limit) {
     JitSt *j = c->jit ? c->jit : jit_get(c);
@@ -1947,7 +1986,7 @@ static int jit_try(A64 *c, uint64_t limit) {
                 }
             } else { b->nl = 2; b->tp[1] = np; }
         } else j->dead++;
-#ifdef JIT_X86
+#ifdef JIT_NATIVE
         b->fn = NULL; b->bails = 0;
         if (n) jit_compile(c, j, b, jit_ranges(c, NULL, NULL, NULL));
 #endif
@@ -1968,12 +2007,12 @@ static int jit_try(A64 *c, uint64_t limit) {
         if (c->irq_line && (c->el == 0 || !(c->daif & 2))) return 0;
     }
     if (n > budget) return 0;
-#ifdef JIT_X86
+#ifdef JIT_NATIVE
     const unsigned mm0 = MMU_ON(c) ? 1u : 0u; const uint64_t ws0 = jit_ranges(c, NULL, NULL, NULL);   /* constant while a chain runs: MMU / watch ranges change only through instructions that end the chain */
 #endif
     for (;;) {
         int r;
-#ifdef JIT_X86
+#ifdef JIT_NATIVE
         if (b->cg != j->cgen && b->n) jit_compile(c, j, b, ws0);
         if (b->fn && b->mmu == mm0 && b->wsig == ws0 && !c->vw_val) {
             j->lastb = b; c->jit_g0 = c->jit_smc; c->pc_hist[c->pc_hist_i++ % A64_PC_HIST] = b->pc; j->nruns++;
