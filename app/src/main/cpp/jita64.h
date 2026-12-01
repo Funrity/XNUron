@@ -380,4 +380,75 @@ static int ja_emit(JA *x, const JBlk *b, unsigned n) {
     a_end_pc(x, b->fpc, 0);
     return a->err ? -1 : 0;
 }
+
+/* ---- executable memory: three ways, probed and logged (Android may forbid some of them) ------------------------------
+ * mode 0: one RWX mapping        mode 2: memfd mapped twice (RW for writing, RX for running)        mode 1: RW mapping flipped to RX with mprotect
+ * XN_JIT_MODE=0|1|2 forces one (tests); otherwise the first that works in the order 0, 2, 1. The report goes to ja_report. */
+#include <unistd.h>
+#include <errno.h>
+#include <string.h>
+#include <sys/syscall.h>
+static char ja_report[320];
+static int ja_choose(void);
+const char *a64_jit_probe_report(void) { ja_choose(); return ja_report; }
+typedef int (*ja_pfn)(void);
+static int ja_run_test(void *rw, void *rx) {   /* mov w0,#42; ret */
+    uint32_t *p = (uint32_t *)rw; p[0] = 0x52800540u; p[1] = 0xD65F03C0u;
+    __builtin___clear_cache((char *)rw, (char *)rw + 8); if (rx != rw) __builtin___clear_cache((char *)rx, (char *)rx + 8);
+    return ((ja_pfn)(void *)rx)() == 42;
+}
+static int ja_memfd(size_t cap, uint8_t **w, uint8_t **x, int *err) {
+    int fd = (int)syscall(SYS_memfd_create, "xn-jit", 0);
+    if (fd < 0) { *err = errno; return -1; }
+    if (ftruncate(fd, (off_t)cap) != 0) { *err = errno; close(fd); return -2; }
+    void *mw = mmap(NULL, cap, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (mw == MAP_FAILED) { *err = errno; close(fd); return -3; }
+    void *mx = mmap(NULL, cap, PROT_READ | PROT_EXEC, MAP_SHARED, fd, 0);
+    if (mx == MAP_FAILED) { *err = errno; munmap(mw, cap); close(fd); return -4; }
+    close(fd); *w = mw; *x = mx; return 0;
+}
+/* status of one mode on a small buffer: 0 = works, otherwise a short code */
+static int ja_probe_mode(int mode, int *err) {
+    const size_t cap = 65536; *err = 0;
+    if (mode == 0) {
+        void *m = mmap(NULL, cap, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (m == MAP_FAILED) { *err = errno; return 1; }
+        int ok = ja_run_test(m, m); munmap(m, cap); return ok ? 0 : 2;
+    }
+    if (mode == 1) {
+        void *m = mmap(NULL, cap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (m == MAP_FAILED) { *err = errno; return 1; }
+        uint32_t *p = (uint32_t *)m; p[0] = 0x52800540u; p[1] = 0xD65F03C0u; __builtin___clear_cache((char *)m, (char *)m + 8);
+        if (mprotect(m, cap, PROT_READ | PROT_EXEC) != 0) { *err = errno; munmap(m, cap); return 3; }
+        int ok = ((ja_pfn)(void *)m)() == 42; munmap(m, cap); return ok ? 0 : 2;
+    }
+    uint8_t *w = NULL, *x = NULL; int r = ja_memfd(cap, &w, &x, err);
+    if (r) return 4 - r;   /* 5.. = memfd_create / ftruncate / mmap RW / mmap RX */
+    int ok = ja_run_test(w, x); munmap(w, cap); munmap(x, cap); return ok ? 0 : 2;
+}
+static int ja_st[3], ja_er[3], ja_mode = -2;
+static int ja_choose(void) {   /* probes once, builds the report, returns the mode (-1: none) */
+    if (ja_mode != -2) return ja_mode;
+    const char *f = getenv("XN_JIT_MODE"); int mode = -1;
+    for (int m = 0; m < 3; m++) ja_st[m] = ja_probe_mode(m, &ja_er[m]);
+    const int order[3] = { 0, 2, 1 };
+    if (f && *f >= '0' && *f <= '2') { mode = *f - '0'; if (ja_st[mode]) mode = -1; }
+    else for (int k = 0; k < 3; k++) if (!ja_st[order[k]]) { mode = order[k]; break; }
+    snprintf(ja_report, sizeof ja_report, "[jit-mem] RWX mmap: %s(errno %d); memfd RW+RX alias: %s(errno %d); RW then mprotect(RX): %s(errno %d); chosen mode: %s",
+             ja_st[0] ? "FAIL " : "ok", ja_er[0], ja_st[2] ? "FAIL " : "ok", ja_er[2], ja_st[1] ? "FAIL " : "ok", ja_er[1], mode < 0 ? "none, C block engine" : mode == 0 ? "RWX" : mode == 2 ? "memfd dual mapping" : "RW<->RX mprotect");
+    return ja_mode = mode;
+}
+static int ja_alloc(JitSt *j) {
+    int mode = ja_choose();
+    if (mode < 0) return -1;
+    if (mode == 0) { void *m = mmap(NULL, j->ccap, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); if (m == MAP_FAILED) return -1; j->cbuf = m; }
+    else if (mode == 1) { void *m = mmap(NULL, j->ccap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); if (m == MAP_FAILED) return -1; j->cbuf = m; if (mprotect(m, j->ccap, PROT_READ | PROT_EXEC)) return -1; }
+    else { int e; if (ja_memfd(j->ccap, &j->cwbuf, &j->cbuf, &e)) return -1; }
+    j->cmode = mode; return 0;
+}
+/* mode 1: make the span that a compile may write (64 KB + a page after cpos) writable (rw=1) or executable again (rw=0) */
+static int ja_rw(JitSt *j, int rw) {
+    size_t a = j->cpos & ~(size_t)4095, e = a + 65536 + 8192; if (e > j->ccap) e = j->ccap;
+    return mprotect(j->cbuf + a, e - a, rw ? (PROT_READ | PROT_WRITE) : (PROT_READ | PROT_EXEC));
+}
 #endif

@@ -25,3 +25,8 @@ jobs:
         run: |
           export LD64=$(ls /usr/lib/llvm-*/bin/ld64.lld | head -1)
           XN_JIT_THR=1 tests/run_all.sh
+      - name: Memory modes of the code buffer (1 = RW<->RX mprotect, 2 = memfd dual mapping), every block compiled at first execution
+        run: |
+          export LD64=$(ls /usr/lib/llvm-*/bin/ld64.lld | head -1)
+          XN_JIT_MODE=1 XN_JIT_THR=1 tests/run_all.sh
+          XN_JIT_MODE=2 XN_JIT_THR=1 tests/run_all.sh

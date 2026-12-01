@@ -164,6 +164,7 @@ void a64_jit_free(A64 *c);
 void a64_jit_crashinfo(const A64 *c, uint64_t rip, uint64_t addr);
 void a64_jit_nstats(const A64 *c, uint64_t *runs, uint64_t *bails, uint64_t *comp, uint64_t *fail);
 /* 0.4.712 block-cache statistics: blocks executed, instructions executed through blocks, blocks built, 'dead' entries (first instruction not eligible) */
+const char *a64_jit_probe_report(void);
 void a64_jit_stats(const A64 *c, uint64_t *runs, uint64_t *ops, uint64_t *built, uint64_t *dead);
 /* Add virtual time (used by hosts that sleep while the guest idles). */
 void a64_advance_time(A64 *c, uint64_t ticks);
