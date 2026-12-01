@@ -1,4 +1,3 @@
-#include <sys/mman.h>
 /* XNUron ARM64 core - see arm64.h for scope and limits. */
 #include "arm64.h"
 #include <string.h>
@@ -1773,7 +1772,7 @@ static inline int jit_run(A64 *c, JitSt *j, const JBlk *b) {
         }
         case K_MULH: {
             uint64_t a = R(c, o->rn, false), b2 = R(c, o->rm, false);
-            uint64_t r = o->a1 ? (uint64_t)(((unsigned __int128)a * b2) >> 64) : (uint64_t)(((__int128)(int64_t)a * (int64_t)b2) >> 64);
+            uint64_t r = o->a1 ? umulh(a, b2) : smulh(a, b2);
             W(c, o->rd, r, false); break;
         }
         case K_ADC: {
@@ -1833,7 +1832,7 @@ static JX *jx_buf;
 static void jit_compile(A64 *c, JitSt *j, JBlk *b, uint64_t ws) {
     b->fn = NULL; b->cg = j->cgen;
     if (j->nonat || !j->cbuf) return;
-    if (j->cpos + 16384 > j->ccap) { j->cpos = 0; j->cgen++; b->cg = j->cgen; }   /* buffer full: every block's code is stale, recompiled lazily on its next run */
+    if (j->cpos + 65536 > j->ccap) { j->cpos = 0; j->cgen++; b->cg = j->cgen; }   /* buffer full: every block's code is stale, recompiled lazily on its next run */
     if (!jx_buf) { jx_buf = calloc(1, sizeof *jx_buf); if (!jx_buf) { j->nonat = 1; return; } }
     JX *x = jx_buf;
     x->a.base = x->a.p = j->cbuf + j->cpos; x->a.end = j->cbuf + j->ccap; x->a.err = 0;

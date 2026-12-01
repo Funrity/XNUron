@@ -57,7 +57,7 @@ static int x_jcc32(JXA *a, int cc) { xb(a, 0x0F); xb(a, (uint8_t)(0x80 | cc)); i
 static int x_jmp32(JXA *a) { xb(a, 0xE9); int at = (int)(a->p - a->base); xd(a, 0); return at; }
 static int x_jcc8(JXA *a, int cc) { xb(a, (uint8_t)(0x70 | cc)); int at = (int)(a->p - a->base); xb(a, 0); return at; }
 static void x_patch32(JXA *a, int at, int target) { int32_t rel = target - (at + 4); for (int i = 0; i < 4; i++) if (a->base + at + i < a->end) a->base[at + i] = (uint8_t)((uint32_t)rel >> (8 * i)); }
-static void x_patch8_here(JXA *a, int at) { int rel = (int)(a->p - a->base) - (at + 1); if (rel > 127) a->err = 1; a->base[at] = (uint8_t)rel; }
+static void x_patch8_here(JXA *a, int at) { int rel = (int)(a->p - a->base) - (at + 1); if (rel > 127) a->err = 1; if (a->base + at < a->end) a->base[at] = (uint8_t)rel; }
 static inline int x_here(JXA *a) { return (int)(a->p - a->base); }
 
 #define OFF_X(r) ((int32_t)(offsetof(A64, x) + 8u * (unsigned)(r)))
