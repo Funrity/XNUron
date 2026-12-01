@@ -960,6 +960,7 @@ static void finish(A64Machine *m, A64MState st) {
                  m->cpu.err, hist, m->cpu.el, (unsigned long long)m->cpu.steps, (unsigned long long)m->cpu.exc_count,
                  (unsigned long long)m->cpu.esr_el1, (unsigned long long)m->cpu.elr_el1, (unsigned long long)m->cpu.far_el1);
         { double dt = g_t0 ? mono_s() - g_t0 : 0; if (dt > 0.001) a64m_log(m, "[emu] speed: %.1f s wall clock since the first run call, %.2f million guest instructions per second on average (includes time spent drawing/idle in the app)\n", dt, (double)m->cpu.steps / dt / 1e6); }
+        { uint64_t jr, jb, jc, jf; a64_jit_nstats(&m->cpu, &jr, &jb, &jc, &jf); uint64_t r2, o2, b2, d2; a64_jit_stats(&m->cpu, &r2, &o2, &b2, &d2); a64m_log(m, "[jit-native] native block runs=%llu compiled=%llu compile-failed=%llu | block-cache runs=%llu ops=%llu blocks built=%llu\n", (unsigned long long)jr, (unsigned long long)jc, (unsigned long long)jf, (unsigned long long)r2, (unsigned long long)o2, (unsigned long long)b2); }
         if (m->attempt) {
             const A64 *c = &m->cpu; uint64_t pc = c->pc_hist[(c->pc_hist_i + A64_PC_HIST - 1) % A64_PC_HIST];
             uint32_t insn = 0; read_word(m, pc, &insn);
