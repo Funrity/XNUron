@@ -8,7 +8,7 @@ gcc -O1 -w -o "$OUT/ref" "$ROOT/tests/diff/diffprog.c"
 "$OUT/ref" > "$OUT/ref.txt"
 fail=0
 for opt in -O0 -O1 -O2 -Os -O3; do
-  $CC --target=aarch64-none-elf -ffreestanding -fno-builtin -mgeneral-regs-only -fno-stack-protector -fno-pic $opt -w -c \
+  $CC --target=aarch64-none-elf -DXN_GUEST -ffreestanding -fno-builtin -mgeneral-regs-only -fno-stack-protector -fno-pic $opt -w -c \
       "$ROOT/tests/diff/diffprog.c" -o "$OUT/g.o"
   $LLD --image-base=0 -static -nostdlib -Ttext=0x10000 -e _start "$OUT/g.o" -o "$OUT/g.elf"
   $OBJCOPY -O binary "$OUT/g.elf" "$OUT/g.bin"
@@ -23,7 +23,7 @@ done
 gcc -O1 -w -ffp-contract=off -fno-math-errno -o "$OUT/sref" "$ROOT/tests/diff/simdprog.c"
 "$OUT/sref" > "$OUT/sref.txt"
 for opt in -O0 -O1 -O2 -O3; do
-  $CC --target=aarch64-none-elf -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -ffp-contract=off -fno-math-errno $opt -w -c \
+  $CC --target=aarch64-none-elf -DXN_GUEST -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -ffp-contract=off -fno-math-errno $opt -w -c \
       "$ROOT/tests/diff/simdprog.c" -o "$OUT/s.o"
   $LLD --image-base=0 -static -nostdlib -Ttext=0x10000 -e _start "$OUT/s.o" -o "$OUT/s.elf"
   $OBJCOPY -O binary "$OUT/s.elf" "$OUT/s.bin"

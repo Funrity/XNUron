@@ -3,7 +3,7 @@
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef unsigned long long u64;
 typedef signed char s8; typedef short s16; typedef int s32; typedef long long s64;
 
-#ifdef __aarch64__
+#ifdef XN_GUEST
 static void sys_write(const char *p, u64 n) {
     register u64 x0 __asm__("x0") = 1, x1 __asm__("x1") = (u64)p, x2 __asm__("x2") = n, x8 __asm__("x8") = 64;
     __asm__ volatile("svc #0" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x8) : "memory");
