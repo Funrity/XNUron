@@ -352,6 +352,8 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
                 x_mov_ri(a, RAX, sf ? 63 : 31); x_alu_rr(a, sf, 0x29, RAX, RCX);
             } else { xrex(a, sf, 0, -1, RAX, 0); xb(a, 0x0F); xb(a, 0xC8); }   /* bswap */
             g_st(x, o->rd, RAX, 0); break;
+        case K_XPAC:   /* canonical pointer: bit 55 copied into bits 63..56 */
+            g_ld(x, 1, RAX, o->rd, 0); x_sh_ri(a, 1, 4, RAX, 8); x_sh_ri(a, 1, 7, RAX, 8); g_st(x, o->rd, RAX, 0); break;
         case K_MUL:
             g_ld(x, sf, RAX, o->rn, 0); g_ld(x, sf, RCX, o->rm, 0); op_r(a, sf, 1, 0xAF, RAX, RCX);
             g_ld(x, sf, RDX, o->a2, 0);

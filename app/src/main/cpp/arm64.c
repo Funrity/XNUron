@@ -1416,7 +1416,7 @@ int a64_add_device(A64 *c, const A64Dev *d) {
  * ---------------------------------------------------------------------------------------------- */
 #define JB_MAX 32
 #define JB_BITS 14
-enum { K_GEN = 0, K_NOP, K_ADDI, K_ADDR, K_LOGI, K_LOGR, K_MOVW, K_ADR, K_BF, K_CSEL, K_LDST, K_LDP, K_B, K_BL, K_BCOND, K_CBZ, K_TBZ, K_BR, K_MUL, K_MULH, K_ADC, K_ADDX, K_CCMP, K_SHV, K_UN1 };
+enum { K_GEN = 0, K_NOP, K_ADDI, K_ADDR, K_LOGI, K_LOGR, K_MOVW, K_ADR, K_BF, K_CSEL, K_LDST, K_LDP, K_B, K_BL, K_BCOND, K_CBZ, K_TBZ, K_BR, K_MUL, K_MULH, K_ADC, K_ADDX, K_CCMP, K_SHV, K_UN1, K_XPAC };
 typedef struct { uint8_t k, rd, rn, rm, sf, a1, a2, a3; uint64_t imm, imm2; } JOp;
 typedef struct JBlk { uint64_t pc; const uint8_t *host; uint32_t n, w0, gen; uint16_t pv, *cpp; uint32_t w[JB_MAX]; uint16_t po[JB_MAX]; JOp op[JB_MAX]; uint64_t fpc, tp[2], nv[2]; uint8_t nl; struct JBlk *nx[2]; int (*fn)(A64 *); uint64_t wsig; uint8_t mmu; uint16_t bails; uint32_t cg; } JBlk;
 typedef struct { JBlk *tab; uint16_t *cnt, *cp; unsigned thr; int off; uint8_t wbsave[4096]; uint64_t runs, ops, built, dead, chained, flushes; JBlk *lb; int ls; uint64_t lt, lsteps, lver; uint8_t *cbuf; size_t cpos, ccap; uint32_t cgen; const JBlk *lastb; int nonat; uint64_t nruns, nbail, ncomp, nfail, gf[5]; } JitSt;
@@ -1552,6 +1552,11 @@ static void jit_decode(uint32_t i, uint64_t pc, JOp *o) {
         }
         if ((i & 0x3FE00410u) == 0x3A400000u) { o->k = K_CCMP; o->a1 = (i >> 30) & 1; o->a2 = i & 15; o->a3 = (i >> 12) & 15; o->imm = (i >> 11) & 1; return; }   /* CCMP/CCMN: rm = rm or imm5 */
         if ((i & 0x5FE0F000u) == 0x1AC02000u) { o->k = K_SHV; o->a1 = (i >> 10) & 3; return; }                                             /* LSLV LSRV ASRV RORV */
+        if ((i & 0xFFFF0000u) == 0xDAC10000u) {                                                                   /* pointer authentication: PAC and AUT leave the pointer unchanged, XPAC canonicalises */
+            unsigned op = (i >> 10) & 63;
+            if (op <= 17 && (op < 8 || (i & 0x3E0) == 0x3E0)) { if (op >= 16) { o->k = K_XPAC; } else o->k = K_NOP; return; }
+            return;
+        }
         if ((i & 0x5FFFE000u) == 0x5AC00000u) { unsigned op = (i >> 10) & 63; if ((!sf && op == 2) || (sf && op == 3) || op == 4) { o->k = K_UN1; o->a1 = (uint8_t)op; } return; }   /* REV, CLZ */
         if ((i & 0x1FE0FC00u) == 0x1A000000u) { o->k = K_ADC; o->a1 = (i >> 30) & 1; o->a2 = (i >> 29) & 1; return; }          /* ADC/ADCS/SBC/SBCS */
         if ((i & 0x7FE08000u) == 0x1B000000u) { o->k = K_MUL; o->a1 = (i >> 15) & 1; o->a2 = (i >> 10) & 31; return; }          /* MADD/MSUB (MUL, MNEG) */
@@ -1569,7 +1574,6 @@ static void jit_decode(uint32_t i, uint64_t pc, JOp *o) {
         if (((i >> 27) & 7) == 5) {                                  /* LDP/STP */
             int opc = i >> 30, type = (i >> 23) & 3; bool L = (i >> 22) & 1;
             if (opc == 3 || (opc == 1 && !L)) return;
-            if (type == 0) return;                                   /* STNP/LDNP: exec */
             int scale = opc == 2 ? 3 : 2;
             o->k = K_LDP; o->a1 = (uint8_t)opc; o->a2 = L; o->a3 = (uint8_t)type;
             o->imm = (uint64_t)(sx((i >> 15) & 0x7F, 7) * (1 << scale)); o->imm2 = (i >> 10) & 31; return;
@@ -1598,6 +1602,7 @@ static void jit_decode(uint32_t i, uint64_t pc, JOp *o) {
         if ((i & 0xFF000010u) == 0x54000000u) { o->k = K_BCOND; o->a1 = i & 15; o->imm = pc + (uint64_t)(sx((i >> 5) & 0x7FFFF, 19) * 4); return; }
         if ((i & 0x7E000000u) == 0x34000000u) { o->k = K_CBZ; o->a1 = (i >> 24) & 1; o->imm = pc + (uint64_t)(sx((i >> 5) & 0x7FFFF, 19) * 4); return; }
         if ((i & 0x7E000000u) == 0x36000000u) { o->k = K_TBZ; o->a1 = (i >> 24) & 1; o->a2 = (uint8_t)(((i >> 31) << 5) | ((i >> 19) & 31)); o->imm = pc + (uint64_t)(sx((i >> 5) & 0x3FFF, 14) * 4); return; }
+        if (i == 0xd65f0bffu || i == 0xd65f0fffu) { o->k = K_BR; o->a1 = 2; o->rn = 30; return; }   /* RETAA/RETAB: return through LR, no signature check in this model */
         if ((i & 0xfffffc1fu) == 0xd61f0000u) { o->k = K_BR; o->a1 = 0; return; }
         if ((i & 0xfffffc1fu) == 0xd63f0000u) { o->k = K_BR; o->a1 = 1; return; }
         if ((i & 0xfffffc1fu) == 0xd65f0000u) { o->k = K_BR; o->a1 = 2; return; }
@@ -1765,6 +1770,7 @@ static inline int jit_run(A64 *c, JitSt *j, const JBlk *b) {
             else r = sf ? __builtin_bswap64(v) : __builtin_bswap32((uint32_t)v);
             W(c, o->rd, r, false); break;
         }
+        case K_XPAC: { uint64_t p = R(c, o->rd, false); W(c, o->rd, ((p >> 55) & 1) ? (p | 0xFF00000000000000ull) : (p & 0x00FFFFFFFFFFFFFFull), false); break; }
         case K_MUL: {
             uint64_t p = R(c, o->rn, false) * R(c, o->rm, false), a = R(c, o->a2, false);
             uint64_t r = o->a1 ? a - p : a + p; if (!sf) r &= M32;
