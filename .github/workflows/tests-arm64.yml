@@ -1,0 +1,27 @@
+name: Host tests (arm64 runner)
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md', 'docs/**']
+  workflow_dispatch:
+
+concurrency:
+  group: tests-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04-arm      # a real AArch64 host: the place to verify an arm64 native backend of the block cache
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y clang lld llvm zlib1g-dev
+      - name: Tests, default (block cache with the host backend, if any)
+        run: |
+          export LD64=$(ls /usr/lib/llvm-*/bin/ld64.lld | head -1)
+          tests/run_all.sh
+      - name: Tests, every block compiled at first execution (XN_JIT_THR=1)
+        run: |
+          export LD64=$(ls /usr/lib/llvm-*/bin/ld64.lld | head -1)
+          XN_JIT_THR=1 tests/run_all.sh
