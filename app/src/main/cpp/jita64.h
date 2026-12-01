@@ -159,7 +159,7 @@ static void a_tlb(JA *x, unsigned n, int wr) {
         a_ubfxw(a, 6, 0, 0, 12);
         if (n > 1) { a_cmpiw(a, 6, 0x1000 - n); a_miss(x, 0, AC_HI, 0); }
         if (wr) {
-            a_addoff(a, 7, (uint32_t)offsetof(A64, tlb_ro)); ae(a, 0x38626ae7u);                            /* ldrb w7,[x7,x2] */
+            a_addoff(a, 7, (uint32_t)offsetof(A64, tlb_ro)); ae(a, 0x386268e7u);                            /* ldrb w7,[x7,x2] */
             int j1 = a_tbz(a, 7, 0, 0);                                                                       /* not read-only: fine */
             int j2 = a_tbz(a, 0, 55, 1);                                                                      /* user half (bit 55 set): fine */
             a_miss(x, 2, 0, 0);
