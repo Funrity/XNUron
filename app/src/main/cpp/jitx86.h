@@ -226,7 +226,8 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
             x_alu_rr(a, 0, 0x85, RDX, RDX); x_cmov(a, sf, CC_E, RAX, RCX);
             g_st(x, o->rd, RAX, 0); break;
         }
-        case K_LDST: {
+        case K_VLDST: case K_LDST: {
+            const int vec = o->k == K_VLDST;
             const unsigned sz = o->a1, n = 1u << sz; const int store = o->a2 == 0;
             g_ld(x, 1, R11, o->rn, 1);
             switch (o->a3) {
@@ -242,8 +243,12 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
             }
             }
             x_tlb(x, n, store);
-            if (store) {
-                g_ld(x, 1, RDX, o->rd, 0);
+            if (vec && sz == 4) {   /* 128-bit: movdqu through xmm0 */
+                const int32_t vo = (int32_t)(offsetof(A64, vr) + 16u * o->rd);
+                xb(a, 0xF3); if (store) { op_m(a, 0, 0, 1, 0x6F, 0, RBX, -1, 0, vo); xb(a, 0xF3); op_m(a, 0, 0, 1, 0x7F, 0, R8, -1, 0, 0); }
+                else { op_m(a, 0, 0, 1, 0x6F, 0, R8, -1, 0, 0); xb(a, 0xF3); op_m(a, 0, 0, 1, 0x7F, 0, RBX, -1, 0, vo); }
+            } else if (store) {
+                if (vec) x_mov_rm(a, 1, RDX, RBX, (int32_t)(offsetof(A64, vr) + 16u * o->rd)); else g_ld(x, 1, RDX, o->rd, 0);
                 if (sz == 0) op_m(a, 0, 0, 0, 0x88, RDX, R8, -1, 0, 0);
                 else if (sz == 1) op_m(a, 1, 0, 0, 0x89, RDX, R8, -1, 0, 0);
                 else op_m(a, 0, sz == 3, 0, 0x89, RDX, R8, -1, 0, 0);
@@ -260,7 +265,8 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
                     if (sz == 0) op_m(a, 0, 0, 1, 0xBE, RDX, R8, -1, 0, 0);
                     else op_m(a, 0, 0, 1, 0xBF, RDX, R8, -1, 0, 0);
                 }
-                g_st(x, o->rd, RDX, 0);
+                if (vec) { const int32_t vo = (int32_t)(offsetof(A64, vr) + 16u * o->rd); x_mov_mr(a, 1, RBX, vo, RDX); op_m(a, 0, 1, 0, 0xC7, 0, RBX, -1, 0, vo + 8); xd(a, 0); }
+                else g_st(x, o->rd, RDX, 0);
             }
             if (o->a3 == 1 || o->a3 == 2) { x_alu_ri(a, 1, 0, R11, (int32_t)(int64_t)o->imm); g_st(x, o->rn, R11, 1); }
             break;
@@ -354,6 +360,23 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
             g_st(x, o->rd, RAX, 0); break;
         case K_XPAC:   /* canonical pointer: bit 55 copied into bits 63..56 */
             g_ld(x, 1, RAX, o->rd, 0); x_sh_ri(a, 1, 4, RAX, 8); x_sh_ri(a, 1, 7, RAX, 8); g_st(x, o->rd, RAX, 0); break;
+        case K_VLOG: {   /* AND BIC ORR ORN EOR on 128 (Q=1) or 64 bits (Q=0, upper half zeroed) */
+            const int32_t ro = (int32_t)(offsetof(A64, vr) + 16u * o->rn), mo = (int32_t)(offsetof(A64, vr) + 16u * o->rm), dO = (int32_t)(offsetof(A64, vr) + 16u * o->rd);
+            xb(a, 0xF3); op_m(a, 0, 0, 1, o->a2 ? 0x6F : 0x7E, 0, RBX, -1, 0, ro);      /* movdqu / movq xmm0,[rn] */
+            xb(a, 0xF3); op_m(a, 0, 0, 1, o->a2 ? 0x6F : 0x7E, 1, RBX, -1, 0, mo);      /* xmm1,[rm] */
+            if (o->a1 == 3) { xb(a, 0x66); op_r(a, 0, 1, 0x76, 2, 2); xb(a, 0x66); op_r(a, 0, 1, 0xEF, 1, 2); }   /* ORN: pcmpeqd xmm2,xmm2; pxor xmm1,xmm2 */
+            if (o->a1 == 1) { xb(a, 0x66); op_r(a, 0, 1, 0xDF, 1, 0); xb(a, 0x66); op_r(a, 0, 1, 0x6F, 0, 1); }     /* BIC: pandn xmm1,xmm0 (= ~xmm1 & xmm0); movdqa xmm0,xmm1 */
+            else { xb(a, 0x66); op_r(a, 0, 1, o->a1 == 0 ? 0xDB : o->a1 == 4 ? 0xEF : 0xEB, 0, 1); }                 /* pand / pxor / por xmm0,xmm1 */
+            if (!o->a2) { xb(a, 0xF3); op_r(a, 0, 1, 0x7E, 0, 0); }                         /* Q=0: movq xmm0,xmm0 clears the upper half */
+            xb(a, 0xF3); op_m(a, 0, 0, 1, 0x7F, 0, RBX, -1, 0, dO);                       /* movdqu [rd],xmm0 */
+            break;
+        }
+        case K_FMOVG: {
+            const int32_t vo = (int32_t)(offsetof(A64, vr) + 16u * (o->a1 ? o->rd : o->rn));
+            if (!o->a1) { x_mov_rm(a, sf, RAX, RBX, vo); g_st(x, o->rd, RAX, 0); }      /* to general register */
+            else { g_ld(x, sf, RAX, o->rn, 0); x_mov_mr(a, 1, RBX, vo, RAX); op_m(a, 0, 1, 0, 0xC7, 0, RBX, -1, 0, vo + 8); xd(a, 0); }
+            break;
+        }
         case K_MUL:
             g_ld(x, sf, RAX, o->rn, 0); g_ld(x, sf, RCX, o->rm, 0); op_r(a, sf, 1, 0xAF, RAX, RCX);
             g_ld(x, sf, RDX, o->a2, 0);

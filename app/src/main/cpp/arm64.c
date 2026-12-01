@@ -1416,7 +1416,7 @@ int a64_add_device(A64 *c, const A64Dev *d) {
  * ---------------------------------------------------------------------------------------------- */
 #define JB_MAX 32
 #define JB_BITS 14
-enum { K_GEN = 0, K_NOP, K_ADDI, K_ADDR, K_LOGI, K_LOGR, K_MOVW, K_ADR, K_BF, K_CSEL, K_LDST, K_LDP, K_B, K_BL, K_BCOND, K_CBZ, K_TBZ, K_BR, K_MUL, K_MULH, K_ADC, K_ADDX, K_CCMP, K_SHV, K_UN1, K_XPAC };
+enum { K_GEN = 0, K_NOP, K_ADDI, K_ADDR, K_LOGI, K_LOGR, K_MOVW, K_ADR, K_BF, K_CSEL, K_LDST, K_LDP, K_B, K_BL, K_BCOND, K_CBZ, K_TBZ, K_BR, K_MUL, K_MULH, K_ADC, K_ADDX, K_CCMP, K_SHV, K_UN1, K_XPAC, K_VLDST, K_VLOG, K_FMOVG };
 typedef struct { uint8_t k, rd, rn, rm, sf, a1, a2, a3; uint64_t imm, imm2; } JOp;
 typedef struct JBlk { uint64_t pc; const uint8_t *host; uint32_t n, w0, gen; uint16_t pv, *cpp; uint32_t w[JB_MAX]; uint16_t po[JB_MAX]; JOp op[JB_MAX]; uint64_t fpc, tp[2], nv[2]; uint8_t nl; struct JBlk *nx[2]; int (*fn)(A64 *); uint64_t wsig; uint8_t mmu; uint16_t bails; uint32_t cg; } JBlk;
 typedef struct { JBlk *tab; uint16_t *cnt, *cp; unsigned thr; int off; uint8_t wbsave[4096]; uint64_t runs, ops, built, dead, chained, flushes; JBlk *lb; int ls; uint64_t lt, lsteps, lver; uint8_t *cbuf; size_t cpos, ccap; uint32_t cgen; const JBlk *lastb; int nonat; uint64_t nruns, nbail, ncomp, nfail, gf[5]; } JitSt;
@@ -1504,6 +1504,12 @@ static void jit_decode(uint32_t i, uint64_t pc, JOp *o) {
     o->k = K_GEN;
     bool sf = i >> 31; int rd = i & 31, rn = (i >> 5) & 31, rm = (i >> 16) & 31;
     o->rd = (uint8_t)rd; o->rn = (uint8_t)rn; o->rm = (uint8_t)rm; o->sf = sf;
+    if ((i & 0x9F20FC00u) == 0x0E201C00u) {                                      /* AdvSIMD three-same logic: AND BIC ORR ORN EOR (bit 30 = Q) */
+        unsigned U = (i >> 29) & 1, sz2 = (i >> 22) & 3;
+        if (!U) { o->k = K_VLOG; o->a1 = (uint8_t)sz2; } else if (sz2 == 0) { o->k = K_VLOG; o->a1 = 4; } else return;
+        o->a2 = (i >> 30) & 1; return;
+    }
+    if ((i & 0x7F3EFC00u) == 0x1E260000u && !((i >> 23) & 1) && ((i >> 31) == ((i >> 22) & 1))) { o->k = K_FMOVG; o->a1 = (i >> 16) & 1; return; }   /* FMOV Wd,Sn / Sd,Wn / Xd,Dn / Dd,Xn */
     switch ((i >> 25) & 15) {
     case 8: case 9:
         switch ((i >> 23) & 7) {
@@ -1542,7 +1548,7 @@ static void jit_decode(uint32_t i, uint64_t pc, JOp *o) {
     case 5: case 13:
         if (!((i >> 28) & 1)) {
             int t = (i >> 22) & 3, amt = (i >> 10) & 63;
-            if (!sf && amt > 31) return;
+            if (!sf && amt > 31 && !(((i >> 24) & 1) && ((i >> 21) & 1))) return;   /* (extended-register forms keep the option field in these bits) */
             if (!((i >> 24) & 1)) { o->k = K_LOGR; o->a1 = (i >> 29) & 3; o->a2 = (i >> 21) & 1; o->a3 = (uint8_t)t; o->imm = (uint64_t)amt; return; }
             if (!((i >> 21) & 1)) {
                 if (t == 3) return;
@@ -1560,17 +1566,36 @@ static void jit_decode(uint32_t i, uint64_t pc, JOp *o) {
         }
         if ((i & 0x5FFFE000u) == 0x5AC00000u) { unsigned op = (i >> 10) & 63; if ((!sf && op == 2) || (sf && op == 3) || op == 4) { o->k = K_UN1; o->a1 = (uint8_t)op; } return; }   /* REV, CLZ */
         if ((i & 0x1FE0FC00u) == 0x1A000000u) { o->k = K_ADC; o->a1 = (i >> 30) & 1; o->a2 = (i >> 29) & 1; return; }          /* ADC/ADCS/SBC/SBCS */
-        if ((i & 0x7FE08000u) == 0x1B000000u) { o->k = K_MUL; o->a1 = (i >> 15) & 1; o->a2 = (i >> 10) & 31; return; }          /* MADD/MSUB (MUL, MNEG) */
+        if ((i & 0x7FE00000u) == 0x1B000000u) { o->k = K_MUL; o->a1 = (i >> 15) & 1; o->a2 = (i >> 10) & 31; return; }          /* MADD/MSUB (MUL, MNEG) */
         if ((i & 0xFF608000u) == 0x9B400000u && ((i >> 10) & 31) == 31) { o->k = K_MULH; o->a1 = (i >> 23) & 1; return; }          /* SMULH/UMULH */
         if (((i >> 24) & 0x1F) == 0x1A && ((i >> 21) & 7) == 4 && !((i >> 29) & 1) && !((i >> 11) & 1)) {
             o->k = K_CSEL; o->a1 = (i >> 12) & 15; o->a2 = (i >> 30) & 1; o->a3 = (i >> 10) & 1; return;
         }
         return;
     case 4: case 6: case 12: case 14: {
-        if ((i >> 26) & 1) return;                                   /* SIMD&FP: exec */
+        if ((i >> 26) & 1) {                                         /* SIMD&FP: LDR/STR B H S D Q (immediate, register); the rest stays in exec */
+            if (((i >> 27) & 7) != 7) return;
+            unsigned size = i >> 30, opc2 = (i >> 22) & 3;
+            if ((opc2 & 2) && size != 0) return;
+            if ((opc2 & 2) ? 0 : (opc2 > 1)) return;
+            unsigned sh = (opc2 & 2) ? 4 : size;
+            o->k = K_VLDST; o->a1 = (uint8_t)sh; o->a2 = opc2 & 1;
+            if ((i >> 24) & 1) { o->a3 = 0; o->imm = (uint64_t)((i >> 10) & 0xFFF) << sh; }
+            else if ((i >> 21) & 1) {
+                if (((i >> 10) & 3) != 2 || !(((i >> 13) & 7) & 2)) { o->k = K_GEN; return; }
+                o->a3 = 3; o->imm = ((i >> 12) & 1) ? sh : 0; o->imm2 = (i >> 13) & 7;
+            } else {
+                unsigned t = (i >> 10) & 3; o->imm = (uint64_t)sx((i >> 12) & 0x1FF, 9);
+                o->a3 = t == 1 ? 1 : t == 3 ? 2 : 0;
+            }
+            return;
+        }
         if (((i >> 24) & 0x3F) == 0x08) return;                      /* exclusives */
         if ((i & 0x3F200C00u) == 0x38200000u) return;                /* LSE atomics */
-        if ((i & 0xFF200400u) == 0xF8200400u) return;                /* LDRAA/LDRAB */
+        if ((i & 0xFF200400u) == 0xF8200400u) {                      /* LDRAA/LDRAB: load through the base, no signature check in this model */
+            o->k = K_LDST; o->a1 = 3; o->a2 = 1; o->a3 = (i & 0x800u) ? 2 : 0;
+            o->imm = (uint64_t)(sx((((i >> 22) & 1) << 9) | ((i >> 12) & 0x1FF), 10) * 8); return;
+        }
         if (((i >> 24) & 0x3F) == 0x18) return;                      /* LDR literal */
         if (((i >> 27) & 7) == 5) {                                  /* LDP/STP */
             int opc = i >> 30, type = (i >> 23) & 3; bool L = (i >> 22) & 1;
