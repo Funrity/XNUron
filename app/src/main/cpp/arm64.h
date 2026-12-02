@@ -145,6 +145,7 @@ typedef struct {
     A64UnimplSvc on_unimpl_svc;
     uint32_t jit_smc;        /* 0.4.720 number of guest stores that hit a page holding compiled blocks */
     uint32_t jit_gen;        /* 0.4.719 code generation: bumped by IC (all blocks dropped); a store into a code page only bumps that page's version in jit_cp */
+    uint64_t jit_lim, jit_dn; void *jit_cur;   /* 0.4.746 direct block links: absolute step limit of the running chain, blocks entered, the last block entered */
     uint64_t jit_ver;        /* bumped by every TLB flush (translation may have changed) and every IC: chain links carry it */
     uint32_t jit_g0;         /* jit_smc at the start of the running native block */
     uint16_t *jit_cp;        /* per 4 KiB RAM page: 0 = no compiled block, otherwise the page version (bumped by a guest store into it) */

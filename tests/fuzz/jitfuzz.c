@@ -5,9 +5,13 @@
  * usage: jitfuzz [cases=2000000] [seed=1] [maxfail=5]       exit code 1 on any mismatch
  * The classes include the ones where a register number has a special meaning (31 = SP or XZR depending on the field), writeback with Rt == Rn,
  * Rt == Rt2, every addressing mode, SIMD&FP loads/stores, flag producers/consumers and short forward branches. */
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
+#include <ucontext.h>
+#include <unistd.h>
 #include "arm64.h"
 
 static uint64_t rs;
@@ -93,6 +97,20 @@ static uint32_t gen(unsigned k, unsigned n) {
 }
 
 typedef struct { A64 *c; uint8_t *mem; } Eng;
+static volatile long g_case; static uint32_t g_w[16]; static unsigned g_n, g_reps; static Eng *g_e; static uint64_t g_seed;
+static void on_segv(int sig, siginfo_t *si, void *uc) {   /* a crash inside generated code: say which program did it */
+    char b[600]; uint64_t pc = 0, addr = (uint64_t)(uintptr_t)si->si_addr;
+#if defined(__aarch64__)
+    pc = ((ucontext_t *)uc)->uc_mcontext.pc;
+#elif defined(__x86_64__)
+    pc = (uint64_t)((ucontext_t *)uc)->uc_mcontext.gregs[REG_RIP];
+#endif
+    int n = snprintf(b, sizeof b, "CRASH signal %d at host pc %llx, address %llx; case %ld (seed %llu), reps %u, words:", sig, (unsigned long long)pc, (unsigned long long)addr, g_case, (unsigned long long)g_seed, g_reps);
+    for (unsigned k = 0; k <= g_n && n < 540; k++) n += snprintf(b + n, sizeof b - (size_t)n, " %08x", g_w[k]);
+    n += snprintf(b + n, sizeof b - (size_t)n, "\n"); if (write(2, b, (size_t)n) < 0) { }
+    if (g_e) a64_jit_crashinfo(g_e[0].c, pc, addr);
+    _exit(139);
+}
 
 static void reset(A64 *c, uint64_t seed, int cap) {
     rs = seed ? seed : 1; for (int k = 0; k < 4; k++) rnd();
@@ -116,6 +134,7 @@ int main(int argc, char **argv) {
     const long ncases = argc > 1 ? atol(argv[1]) : 2000000; const uint64_t seed0 = argc > 2 ? (uint64_t)atoll(argv[2]) : 1; const int maxfail = argc > 3 ? atoi(argv[3]) : 5;
     setenv("XN_JIT_THR", "1", 1); setenv("XN_JIT_CAPK", "8192", 1);
     Eng e[2];   /* [0] native block cache, [1] interpreter */
+    { struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = on_segv; sa.sa_flags = SA_SIGINFO; sigaction(SIGSEGV, &sa, 0); sigaction(SIGBUS, &sa, 0); sigaction(SIGILL, &sa, 0); g_seed = seed0; g_e = e; }
     for (int k = 0; k < 2; k++) { e[k].mem = calloc(1, SZ); e[k].c = calloc(1, sizeof(A64)); a64_init(e[k].c, e[k].mem, BASE, SZ); }
     { uint64_t r = 88172645463325252ull; rs = r; uint8_t *p0 = e[0].mem + DATA_OFF; for (unsigned t = 0; t < DATA_LEN; t++) p0[t] = (uint8_t)rnd(); memcpy(e[1].mem + DATA_OFF, p0, DATA_LEN); }
     int first = 1, fails = 0; uint64_t insns = 0;
@@ -128,7 +147,9 @@ int main(int argc, char **argv) {
         uint32_t w[16];
         for (unsigned k = 0; k < n; k++) w[k] = gen(k, n);
         const int cl = g_cls; uint64_t r0, b0, c0, f0; a64_jit_nstats(e[0].c, &r0, &b0, &c0, &f0);
-        w[n] = 0x14000000u | 1u;   /* B .+4: ends the block */
+        const unsigned reps = 1 + rn32(3);   /* the program is a loop that runs `reps` times: second and later rounds go through direct block links */
+        w[n] = reps > 1 ? (0x14000000u | ((uint32_t)(-(int)n) & 0x3FFFFFFu)) : (0x14000000u | 1u);   /* B start / B .+4 */
+        g_case = t; g_n = n; g_reps = reps; memcpy(g_w, w, (n + 1) * 4);
         const uint64_t pcs = BASE + off;
         for (int k = 0; k < 2; k++) {
             memcpy(e[k].mem + off, w, (n + 1) * 4);
@@ -141,7 +162,7 @@ int main(int argc, char **argv) {
         int ret[2];
         for (int k = 1; k >= 0; k--) {
             if (first && k == 1) setenv("XN_NOJIT", "1", 1);
-            ret[k] = a64_run(e[k].c, n + 1);
+            ret[k] = a64_run(e[k].c, (n + 1) * reps);
             if (first && k == 1) { unsetenv("XN_NOJIT"); first = 0; }
         }
         insns += e[1].c->steps;
@@ -162,8 +183,8 @@ int main(int argc, char **argv) {
         }
     }
     uint64_t runs, bails, comp, failc; a64_jit_nstats(e[0].c, &runs, &bails, &comp, &failc);
-    printf("jitfuzz: %ld cases (seed %llu), %llu interpreted instructions, native block runs %llu, blocks compiled %llu, compile failures %llu, mismatches %d\n",
-           ncases, (unsigned long long)seed0, (unsigned long long)insns, (unsigned long long)runs, (unsigned long long)comp, (unsigned long long)failc, fails);
+    printf("jitfuzz: %ld cases (seed %llu), %llu interpreted instructions, native block runs %llu (last batch), direct links %llu, blocks compiled %llu, compile failures %llu, mismatches %d\n",
+           ncases, (unsigned long long)seed0, (unsigned long long)insns, (unsigned long long)runs, (unsigned long long)bails, (unsigned long long)comp, (unsigned long long)failc, fails);
     if (getenv("FZ_STAT")) for (int k = 0; k < 34; k++) fprintf(stderr, "class %2d: %llu one-instruction cases, native in %llu\n", k, (unsigned long long)cls_n[k], (unsigned long long)cls_nat[k]);
     return fails ? 1 : 0;
 }

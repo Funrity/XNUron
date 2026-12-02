@@ -68,9 +68,15 @@ static inline int x_here(JXA *a) { return (int)(a->p - a->base); }
 #define OFF_Z ((int32_t)offsetof(A64, z))
 #define OFF_C ((int32_t)offsetof(A64, c))
 #define OFF_V ((int32_t)offsetof(A64, v))
+#define OFF_VER ((int32_t)offsetof(A64, jit_ver))
+#define OFF_LIM ((int32_t)offsetof(A64, jit_lim))
+#define OFF_DN ((int32_t)offsetof(A64, jit_dn))
+#define OFF_CUR ((int32_t)offsetof(A64, jit_cur))
+#define OFF_HIST ((int32_t)offsetof(A64, pc_hist))
+#define OFF_HISTI ((int32_t)offsetof(A64, pc_hist_i))
 
 typedef struct { int at, ret; unsigned pend; uint32_t w; uint64_t ppc; } JMiss;
-typedef struct { JXA a; const A64 *c; uint64_t pb; int mmu; unsigned pend; uint64_t cur_ppc; uint32_t cur_w; int hk; uint64_t wpc[4]; JMiss miss[640]; int nmiss; int nw; uint64_t wlo[5], whi[5]; } JX;
+typedef struct { JXA a; const A64 *c; uint64_t pb; int mmu; unsigned pend; uint64_t cur_ppc; uint32_t cur_w; int hk; uint64_t wpc[4]; JMiss miss[640]; int nmiss; int nw; uint64_t wlo[5], whi[5]; uint64_t tp[2]; int nl; int lk[2]; int ex[8]; int nex; int body; uint64_t *vc; } JX;
 
 /* a guest register as an x86 register; 32-bit when !w */
 static void g_ld(JX *x, int w, int T, int r, int spok) {
@@ -93,7 +99,11 @@ static void x_ret(JX *x, int code) { if (code == 0) x_alu_rr(&x->a, 0, 0x31, RAX
 /* leave the block with pc = target; `extra` more steps (the terminating instruction) */
 static void x_end_pc(JX *x, uint64_t target, unsigned extra) {
     x_mov_ri(&x->a, RAX, target); x_mov_mr(&x->a, 1, RBX, OFF_PC, RAX);
-    x_flush_steps(x, extra); x_ret(x, 0);
+    x_flush_steps(x, extra);
+    /* the same successor slot the chain loop resolves: 0 = branch target, 1 = fall-through. A direct link is a JMP rel32 that is patched to the successor's body. */
+    const int slot = ((x->nl & 1) && target == x->tp[0]) ? 0 : (((x->nl & 2) && target == x->tp[1]) ? 1 : -1);
+    if (slot >= 0 && x->lk[slot] < 0 && x->nex < 6) { x->lk[slot] = x_jmp32(&x->a); x->ex[x->nex++] = x->lk[slot]; }
+    else x_ret(x, 0);
 }
 /* flags after an ADDS/SUBS/ANDS-style operation (x86 flags are live) */
 static void x_flags_arith(JX *x, int sub) {
@@ -164,6 +174,16 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
     JXA *a = &x->a;
     (void)term_native;
     xb(a, 0x53); x_mov_rr(a, 1, RBX, RDI);   /* push rbx; mov rbx,rdi */
+    x->body = x_here(a);
+    /* body = where direct links land: the checks the chain loop makes between blocks, done here. A failed check leaves with pc already = this block's pc. */
+    x_mov_ri(a, RAX, (uint64_t)(uintptr_t)x->vc); x_mov_rm(a, 1, RAX, RAX, 0); op_m(a, 0, 1, 0, 0x3B, RAX, RBX, -1, 0, OFF_VER);   /* cmp rax,[rbx+jit_ver] */
+    x->ex[x->nex++] = x_jcc32(a, CC_NE);
+    x_mov_rm(a, 1, RAX, RBX, OFF_STEPS); x_alu_ri(a, 1, 0, RAX, (int32_t)n); op_m(a, 0, 1, 0, 0x3B, RAX, RBX, -1, 0, OFF_LIM);          /* steps + n <= jit_lim */
+    x->ex[x->nex++] = x_jcc32(a, CC_A);
+    op_m(a, 0, 1, 0, 0xFF, 0, RBX, -1, 0, OFF_DN);                                                                                  /* inc qword [rbx+jit_dn] */
+    x_mov_rm(a, 0, RAX, RBX, OFF_HISTI); x_mov_rr(a, 0, RCX, RAX); x_alu_ri(a, 0, 0, RAX, 1); x_mov_mr(a, 0, RBX, OFF_HISTI, RAX); x_alu_ri(a, 0, 4, RCX, 4095);
+    x_mov_ri(a, RDX, b->pc); op_m(a, 0, 1, 0, 0x89, RDX, RBX, RCX, 3, OFF_HIST);                                                    /* pc_hist[i++ & 4095] = pc */
+    x_mov_ri(a, RAX, (uint64_t)(uintptr_t)b); x_mov_mr(a, 1, RBX, OFF_CUR, RAX);                                                    /* jit_cur = this block */
     for (unsigned k = 0; k < n; k++) {
         const JOp *o = &b->op[k];
         const int sf = o->sf;
