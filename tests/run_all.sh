@@ -55,6 +55,11 @@ gcc -O2 -w -I"$ROOT/tests/lzfse_enc" -o "$T/lzenc" "$ROOT"/tests/lzfse_enc/*.c \
      "$LZ/lzfse_decode.c" "$LZ/lzfse_decode_base.c" "$LZ/lzfse_fse.c" "$LZ/lzvn_decode_base.c" -lz -lpthread \
   && run "$T/t_att" "$T/fx" || fail=1
 
+step "5b. differential fuzzer: native block backend vs interpreter (every block compiled at first execution)"
+gcc -O2 -w -I"$C" -o "$T/jitfuzz" "$ROOT/tests/fuzz/jitfuzz.c" "$C/arm64.c" -lm \
+  && "$T/jitfuzz" "${JITFUZZ_CASES:-600000}" "${JITFUZZ_SEED:-1}" 3 2>&1 | grep -v '^\[jit-gate\]' | tee "$T/jitfuzz.out"
+grep -q ", mismatches 0$" "$T/jitfuzz.out" || { fail=1; echo "!!! FAILED: jitfuzz"; }
+
 if command -v javac >/dev/null 2>&1; then
   step "6. JNI glue from a plain JVM (same C sources as the APK)"
   JH=${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}

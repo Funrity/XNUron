@@ -30,3 +30,9 @@ jobs:
           export LD64=$(ls /usr/lib/llvm-*/bin/ld64.lld | head -1)
           XN_JIT_MODE=1 XN_JIT_THR=1 tests/run_all.sh
           XN_JIT_MODE=2 XN_JIT_THR=1 tests/run_all.sh
+      - name: Differential fuzzer, native arm64 backend vs interpreter (about 30M random programs)
+        run: |
+          set -o pipefail
+          gcc -O2 -w -Iapp/src/main/cpp -o jitfuzz tests/fuzz/jitfuzz.c app/src/main/cpp/arm64.c -lm
+          for seed in 11 12 13 14 15 16; do ./jitfuzz 5000000 $seed 5 2>&1 | grep -v '^\[jit-gate\]'; done
+          for mode in 1 2; do XN_JIT_MODE=$mode ./jitfuzz 3000000 $((20+mode)) 5 2>&1 | grep -v '^\[jit-gate\]'; done
