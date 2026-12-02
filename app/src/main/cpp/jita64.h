@@ -21,6 +21,12 @@ static inline int ahere(JAA *a) { return (int)(a->p - a->base); }
 #define AO_PC ((uint32_t)offsetof(A64, pc))
 #define AO_STEPS ((uint32_t)offsetof(A64, steps))
 #define AO_N ((uint32_t)offsetof(A64, n))
+#define AO_VER ((uint32_t)offsetof(A64, jit_ver))
+#define AO_LIM ((uint32_t)offsetof(A64, jit_lim))
+#define AO_DN ((uint32_t)offsetof(A64, jit_dn))
+#define AO_CUR ((uint32_t)offsetof(A64, jit_cur))
+#define AO_HIST ((uint32_t)offsetof(A64, pc_hist))
+#define AO_HISTI ((uint32_t)offsetof(A64, pc_hist_i))
 #define AO_VR(r) ((uint32_t)(offsetof(A64, vr) + 16u * (unsigned)(r)))
 
 /* condition codes (same numbering as the guest) */
@@ -96,7 +102,7 @@ static void a_addoff(JAA *a, int rd, uint32_t off) {   /* rd = x19 + off */
 }
 /* ---- block compiler state -------------------------------------------------------------------------------------- */
 typedef struct { int at, ret; unsigned pend; uint32_t w; uint64_t ppc; } JAMiss;
-typedef struct { JAA a; const A64 *c; uint64_t pb; int mmu; unsigned pend; uint64_t cur_ppc; uint32_t cur_w; int hk; uint64_t wpc[4]; JAMiss miss[640]; int nmiss; int nw; uint64_t wlo[5], whi[5]; } JA;
+typedef struct { JAA a; const A64 *c; uint64_t pb; int mmu; unsigned pend; uint64_t cur_ppc; uint32_t cur_w; int hk; uint64_t wpc[4]; JAMiss miss[640]; int nmiss; int nw; uint64_t wlo[5], whi[5]; uint64_t tp[2]; int nl; int lk[2]; int ex[8]; int nex; int body; uint64_t *vc; } JA;
 
 static void ga_ld(JA *x, int T, int r, int spok) {   /* guest register r into host register T */
     if (r == 31 && !spok) a_mov(&x->a, T, 31); else a_ldrx(&x->a, T, r == 31 ? A_SP_OFF : AO_X(r));
@@ -121,7 +127,11 @@ static void a_flush_steps(JA *x, unsigned extra) {
     if (n) { a_ldrx(&x->a, 1, AO_STEPS); a_addi(&x->a, 1, 1, n); a_strx(&x->a, 1, AO_STEPS); }
 }
 static void a_end_pc(JA *x, uint64_t target, unsigned extra) {
-    a_movi(&x->a, 0, target); a_strx(&x->a, 0, AO_PC); a_flush_steps(x, extra); a_epilogue(x, 0);
+    a_movi(&x->a, 0, target); a_strx(&x->a, 0, AO_PC); a_flush_steps(x, extra);
+    /* the same successor slot the chain loop resolves (0 = branch target, 1 = fall-through); a direct link is a `b` patched to the successor's body */
+    const int slot = ((x->nl & 1) && target == x->tp[0]) ? 0 : (((x->nl & 2) && target == x->tp[1]) ? 1 : -1);
+    if (slot >= 0 && x->lk[slot] < 0 && x->nex < 6) { x->lk[slot] = a_b(&x->a); x->ex[x->nex++] = x->lk[slot]; }
+    else a_epilogue(x, 0);
 }
 /* NZCV: structure bytes <-> host register */
 static void a_load_flags(JA *x) {   /* host NZCV := guest n,z,c,v (four consecutive bytes holding 0/1) */
@@ -240,6 +250,15 @@ static void a_wb(JA *x, const JOp *o) { { /* x11 += imm, written back to rn (sp 
 static int ja_emit(JA *x, const JBlk *b, unsigned n) {
     JAA *a = &x->a;
     ae(a, 0xA9BF7BF3u); a_mov(a, 19, 0);   /* stp x19,x30,[sp,#-16]!; mov x19,x0 */
+    x->body = ahere(a);
+    /* body = where direct links land: the checks the chain loop makes between blocks, done here. A failed check leaves with pc already = this block's pc. */
+    a_movi(a, 1, (uint64_t)(uintptr_t)x->vc); ae(a, 0xF9400021u);   /* ldr x1,[x1] */
+    a_ldrx(a, 2, AO_VER); a_cmpr(a, 1, 2); x->ex[x->nex++] = a_bcc(a, AC_NE);
+    a_ldrx(a, 1, AO_STEPS); a_movi(a, 3, n); a_addr(a, 1, 1, 3); a_ldrx(a, 2, AO_LIM); a_cmpr(a, 1, 2); x->ex[x->nex++] = a_bcc(a, AC_HI);   /* steps + n <= jit_lim */
+    a_ldrx(a, 1, AO_DN); a_addi(a, 1, 1, 1); a_strx(a, 1, AO_DN);                                                                          /* jit_dn++ */
+    a_mem(a, 2, 1, 1, AO_HISTI); a_addi(a, 2, 1, 1); a_mem(a, 2, 0, 2, AO_HISTI); ae(a, 0x12002C21u);                                       /* w1 = i; i++ ; and w1,w1,#4095 */
+    a_movi(a, 3, b->pc); a_addoff(a, 4, AO_HIST); ae(a, 0xF8217883u);                                                           /* str x3,[x4,x1,lsl#3] */
+    a_movi(a, 1, (uint64_t)(uintptr_t)b); a_strx(a, 1, AO_CUR);                                                                          /* jit_cur = this block */
     for (unsigned k = 0; k < n; k++) {
         const JOp *o = &b->op[k];
         const uint32_t w = b->w[k];
