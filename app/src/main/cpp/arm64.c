@@ -1914,7 +1914,9 @@ static JA *ja_buf;
 static void jit_compile(A64 *c, JitSt *j, JBlk *b, uint64_t ws) {
     b->fn = NULL; b->cg = j->cgen;
     if (j->nonat || !j->cbuf) return;
-    if (j->cpos + 65536 > j->ccap) { j->cpos = 0; j->cgen++; b->cg = j->cgen; }
+    if (b->vc) *b->vc = 0;   /* a link into the old code of this slot must never validate again */
+    b->vc = NULL; b->body = NULL; b->lkp[0] = b->lkp[1] = NULL; b->lkto[0] = b->lkto[1] = NULL;
+    if (j->cpos + 65536 > j->ccap || j->vn + 1 > j->vcap) { j->cpos = 0; j->cgen++; j->vn = 0; memset(j->vpool, 0, j->vcap * sizeof(uint64_t)); b->cg = j->cgen; }
     if (!ja_buf) { ja_buf = calloc(1, sizeof *ja_buf); if (!ja_buf) { j->nonat = 1; return; } }
     JA *x = ja_buf;
     uint8_t *wb = (j->cmode == 2 ? j->cwbuf : j->cbuf) + j->cpos;   /* where we write; the executable address is cbuf + cpos */
@@ -1922,8 +1924,10 @@ static void jit_compile(A64 *c, JitSt *j, JBlk *b, uint64_t ws) {
     x->a.base = x->a.p = (uint32_t *)(void *)wb; x->a.end = (uint32_t *)(void *)((j->cmode == 2 ? j->cwbuf : j->cbuf) + j->ccap); x->a.err = 0;
     x->c = c; x->pb = b->pc & ~0xfffull; x->mmu = MMU_ON(c) ? 1 : 0; x->pend = 0; x->nmiss = 0; x->cur_ppc = b->pc;
     jit_ranges(c, x->wlo, x->whi, &x->nw); x->hk = c->cap_pc != 0; for (int wi = 0; wi < 4; wi++) x->wpc[wi] = c->wpc[wi];
+    x->tp[0] = b->tp[0]; x->tp[1] = b->tp[1]; x->nl = j->cmode == 1 ? 0 : b->nl; x->lk[0] = x->lk[1] = -1; x->nex = 0; x->vc = &j->vpool[j->vn++];
     int r = ja_emit(x, b, b->n);
     if (r || x->a.err) { j->nfail++; if (j->cmode == 1) ja_rw(j, 0); return; }
+    { const int e0 = ahere(&x->a); a_epilogue(x, 0); for (int k = 0; k < x->nex; k++) a_patch(&x->a, x->ex[k], e0); }   /* shared exit: pc is already set */
     for (int k = 0; k < x->nmiss; k++) {   /* slow path: one instruction through exec(), then back into the block */
         const JAMiss *m = &x->miss[k]; JAA *a = &x->a;
         a_patch(a, m->at, ahere(a));
@@ -1944,12 +1948,28 @@ static void jit_compile(A64 *c, JitSt *j, JBlk *b, uint64_t ws) {
     if (j->cmode == 2) __builtin___clear_cache((char *)(j->cbuf + j->cpos), (char *)(j->cbuf + j->cpos + len));
     if (j->cmode == 1 && ja_rw(j, 0)) { j->nfail++; j->nonat = 1; return; }
     b->fn = (int (*)(A64 *))(void *)(j->cbuf + j->cpos); b->mmu = x->mmu; b->wsig = ws;
+    b->vc = x->vc; *b->vc = 0; b->body = j->cbuf + j->cpos + 4u * (unsigned)x->body; for (int k = 0; k < 2; k++) b->lkp[k] = x->lk[k] >= 0 ? j->cbuf + j->cpos + 4u * (unsigned)x->lk[k] : NULL;
     j->cpos += (len + 15) & ~(size_t)15; j->ncomp++;
 }
 #endif
 #endif
 #ifndef JIT_X86
-static int jit_link(JitSt *j, JBlk *b, int sl, JBlk *nb) { (void)j; (void)b; (void)sl; (void)nb; return 0; }
+/* patch the `b` at the end of block b (exit slot sl) to land in the body of nb: imm26 words, written through the writable alias, then the instruction cache is cleaned */
+static int jit_link(JitSt *j, JBlk *b, int sl, JBlk *nb) {
+#ifdef __aarch64__
+    if (j->cmode == 1 || !j->cbuf) return 0;
+    uint8_t *at = b->lkp[sl]; int64_t rel = ((int64_t)(intptr_t)nb->body - (int64_t)(intptr_t)at) / 4;
+    if (rel >= (1 << 25) || rel < -(1 << 25)) return 0;
+    uint32_t w = 0x14000000u | ((uint32_t)rel & 0x3FFFFFFu);
+    uint8_t *wat = j->cmode == 2 ? j->cwbuf + (at - j->cbuf) : at;
+    memcpy(wat, &w, 4);
+    __builtin___clear_cache((char *)at, (char *)at + 4);
+    if (j->cmode == 2) __builtin___clear_cache((char *)wat, (char *)wat + 4);
+    b->lkto[sl] = nb->body; return 1;
+#else
+    (void)j; (void)b; (void)sl; (void)nb; return 0;
+#endif
+}
 #endif
 #ifdef JIT_X86
 /* patch the JMP rel32 at the end of block b (exit slot sl) to land in the body of nb */
