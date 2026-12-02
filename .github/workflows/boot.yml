@@ -93,7 +93,7 @@ jobs:
           else
           ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" > boot.log 2> boot.err
           fi
-          [ -s ab.txt ] && cat ab.txt >> boot.err || true
+          [ -s ab.txt ] && { cat ab.txt; cat ab.txt >> boot.err; } || echo "(A/B: no reference output)"
           if [ "${{ inputs.profile }}" = true ] && [ -f gmon.out ]; then echo "=== gprof flat profile ===" >> boot.err; gprof -b -p -z boot_cli gmon.out 2>/dev/null | head -45 >> boot.err; fi
           cat boot.err; wc -c boot.log
           python3 tools/symbolize_crash.py boot.err boot_cli || true

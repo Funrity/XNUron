@@ -1572,13 +1572,13 @@ static void jit_decode(uint32_t i, uint64_t pc, JOp *o) {
             return;
         }
         if ((i & 0x3FE00410u) == 0x3A400000u) { o->k = K_CCMP; o->a1 = (i >> 30) & 1; o->a2 = i & 15; o->a3 = (i >> 12) & 15; o->imm = (i >> 11) & 1; return; }   /* CCMP/CCMN: rm = rm or imm5 */
-        if ((i & 0x5FE0F000u) == 0x1AC02000u) { o->k = K_SHV; o->a1 = (i >> 10) & 3; return; }                                             /* LSLV LSRV ASRV RORV */
+        if ((i & 0x7FE0F000u) == 0x1AC02000u) { o->k = K_SHV; o->a1 = (i >> 10) & 3; return; }                                             /* LSLV LSRV ASRV RORV */
         if ((i & 0xFFFF0000u) == 0xDAC10000u) {                                                                   /* pointer authentication: PAC and AUT leave the pointer unchanged, XPAC canonicalises */
             unsigned op = (i >> 10) & 63;
             if (op <= 17 && (op < 8 || (i & 0x3E0) == 0x3E0)) { if (op >= 16) { o->k = K_XPAC; } else o->k = K_NOP; return; }
             return;
         }
-        if ((i & 0x5FFFE000u) == 0x5AC00000u) { unsigned op = (i >> 10) & 63; if ((!sf && op == 2) || (sf && op == 3) || op == 4) { o->k = K_UN1; o->a1 = (uint8_t)op; } return; }   /* REV, CLZ */
+        if ((i & 0x7FFFE000u) == 0x5AC00000u) { unsigned op = (i >> 10) & 63; if ((!sf && op == 2) || (sf && op == 3) || op == 4) { o->k = K_UN1; o->a1 = (uint8_t)op; } return; }   /* REV, CLZ */
         if ((i & 0x1FE0FC00u) == 0x1A000000u) { o->k = K_ADC; o->a1 = (i >> 30) & 1; o->a2 = (i >> 29) & 1; return; }          /* ADC/ADCS/SBC/SBCS */
         if ((i & 0x7FE00000u) == 0x1B000000u) { o->k = K_MUL; o->a1 = (i >> 15) & 1; o->a2 = (i >> 10) & 31; return; }          /* MADD/MSUB (MUL, MNEG) */
         if ((i & 0xFF608000u) == 0x9B400000u && ((i >> 10) & 31) == 31) { o->k = K_MULH; o->a1 = (i >> 23) & 1; return; }          /* SMULH/UMULH */

@@ -93,6 +93,7 @@ static uint32_t gen(unsigned k, unsigned n) {
     case 31: i = 0x94000000u | rn32(6); break;                                                                                                            /* BL */
     default: i = 0x91000000u | sf << 31 | (rnd() & 0xFFF) << 10 | 31u << 5 | rd; break;                                                                  /* ADD rd, sp, #imm */
     }
+    if (rn32(6) == 0) i ^= 1u << rn32(32);   /* a valid word with one bit flipped: finds decoder masks that are looser than the architecture (the host would fault on them) */
     return i;
 }
 
