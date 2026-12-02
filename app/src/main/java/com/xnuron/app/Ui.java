@@ -40,6 +40,10 @@ final class Ui {
         try { return c.getSharedPreferences("xnuron", Context.MODE_PRIVATE).getInt("scheme", 0); } catch (RuntimeException e) { return 0; }
     }
     /** 0.4.85: framebuffer of the IPSW attempt: 0 = 270x480, 1 = 540x960 (default), 2 = 1080x1920. Applies to the next start. */
+    /** 0.4.745: execution engine of the next start: 0 = native code (default), 1 = C block engine (no native code), 2 = plain interpreter. For A/B timing on the device. */
+    static int engine(Context c) {
+        try { return Math.max(0, Math.min(2, c.getSharedPreferences("xnuron", Context.MODE_PRIVATE).getInt("engine", 0))); } catch (RuntimeException e) { return 0; }
+    }
     static int resolution(Context c) {
         try { int r = c.getSharedPreferences("xnuron", Context.MODE_PRIVATE).getInt("res", 1); return r < 0 || r > 2 ? 1 : r; } catch (RuntimeException e) { return 1; }
     }

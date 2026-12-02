@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <jni.h>
 #include <string>
 #include <memory>
@@ -148,6 +149,7 @@ JNI(jlong, frame)(JNIEnv *env, jclass, jlong h, jintArray pixels) {
 }
 JNI(jint, fbWidth)(JNIEnv *, jclass) { return a64m_video_w(); }
 JNI(jint, fbHeight)(JNIEnv *, jclass) { return a64m_video_h(); }
+JNI(void, setEngine)(JNIEnv *, jclass, jint mode) { if (mode == 1) setenv("XN_NONAT", "1", 1); else unsetenv("XN_NONAT"); if (mode == 2) setenv("XN_NOJIT", "1", 1); else unsetenv("XN_NOJIT"); }
 JNI(void, setVideoSize)(JNIEnv *, jclass, jint w, jint h) { a64m_set_video_size(w, h); }
 
 JNI(void, touch)(JNIEnv *, jclass, jlong h, jint x, jint y, jboolean down) {

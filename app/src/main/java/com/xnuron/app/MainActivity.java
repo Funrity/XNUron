@@ -436,6 +436,7 @@ public class MainActivity extends Activity {
         warnedUnsupported = false; kernelText.setLength(0); emuText.setLength(0); kernelOffset[0] = 0; emuOffset[0] = 0;
         kernelView.setText(""); refreshEmuView(); lastFrame = -1;
         { int[] rs = Ui.RES[Ui.resolution(this)]; Native.setVideoSize(rs[0], rs[1]); emu.resize(Native.fbWidth(), Native.fbHeight()); }   // 0.4.85: resolution setting, applies from this start
+        Native.setEngine(Ui.engine(this));   // 0.4.745: engine setting (A/B timing on the device), read when the machine is created
         emu.clear("No display output");
         run.setEnabled(false);
         autoSwitchedToDisplay = false;
@@ -617,6 +618,16 @@ public class MainActivity extends Activity {
         resNote.setText("Size of the framebuffer handed to the guest in boot_args (MODELLED; a real iPhone XS panel is 1125\u00d72436). Applies to the next Start. Bigger = sharper but slower.");
         resNote.setPadding(t.dp(4), t.dp(8), t.dp(4), 0);
         box.addView(resNote);
+
+        box.addView(label("Execution engine"));
+        box.addView(choices(new String[] { "Native code", "Block engine", "Interpreter" }, Ui.engine(this), i -> {
+            Ui.save(this, "engine", i);
+            dlg.dismiss();
+        }));
+        TextView engNote = t.text(this, 12f, t.onSurfaceVariant, false);
+        engNote.setText("Native code: blocks of guest instructions are translated to machine code (default). Block engine: the same blocks run by a C loop. Interpreter: one instruction at a time. Same boot result, different speed; use it to time your phone (compare the steps/s line of the log). Applies to the next Start.");
+        engNote.setPadding(t.dp(4), t.dp(8), t.dp(4), 0);
+        box.addView(engNote);
 
         box.addView(label("Colours"));
         final boolean canDyn = Build.VERSION.SDK_INT >= 31;

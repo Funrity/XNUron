@@ -37,6 +37,8 @@ public final class Native {
     public static native int fbHeight();
     /** 0.4.85: size of the next IPSW attempt's framebuffer (clamped natively). */
     public static native void setVideoSize(int w, int h);
+    /** 0.4.745: 0 = native code, 1 = C block engine only (XN_NONAT), 2 = interpreter only (XN_NOJIT); read when the next run starts. */
+    public static native void setEngine(int mode);
     public static native void touch(long h, int x, int y, boolean down);
 
     public static native String inspect(byte[] data, int[] flags);
