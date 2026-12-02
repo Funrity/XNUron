@@ -167,6 +167,10 @@ static void x_tlb(JX *x, unsigned n, int wr) {
         x_mov_rr(a, 1, R9, R8); op_m(a, 0, 1, 0, 0x2B, R9, RBX, -1, 0, (int32_t)offsetof(A64, mem)); x_sh_ri(a, 1, 5, R9, 12);
         x_mov_rm(a, 1, R10, RBX, (int32_t)offsetof(A64, jit_cp));
         op_m(a, 1, 0, 0, 0x83, 7, R10, R9, 1, 0); xb(a, 0); x_miss(x, CC_NE);                     /* cmp word [r10+r9*2],0 */
+        if (n > 1) {   /* without the MMU there is no page-cross test: the last byte may sit on a code page even when the first does not (the interpreter checks both pages) */
+            x_mov_rr(a, 1, R9, R8); x_alu_ri(a, 1, 0, R9, (int32_t)(n - 1)); op_m(a, 0, 1, 0, 0x2B, R9, RBX, -1, 0, (int32_t)offsetof(A64, mem)); x_sh_ri(a, 1, 5, R9, 12);
+            op_m(a, 1, 0, 0, 0x83, 7, R10, R9, 1, 0); xb(a, 0); x_miss(x, CC_NE);
+        }
     }
 }
 static int jn_gen(A64 *c, uint32_t w, uint64_t ppc);

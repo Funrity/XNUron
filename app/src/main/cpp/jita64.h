@@ -185,6 +185,10 @@ static void a_tlb(JA *x, unsigned n, int wr) {
         a_ldrx(a, 16, (uint32_t)offsetof(A64, jit_cp));
         ae(a, 0x786a7a01u);                                                                                   /* ldrh w1,[x16,x10,lsl#1] */
         a_miss(x, 1, 1, 0);
+        if (n > 1) {   /* the last byte may sit on a code page even when the first does not (the interpreter checks both pages) */
+            a_addi(a, 10, 8, n - 1); a_subr(a, 10, 10, 9); a_lsr(a, 10, 10, 12);
+            ae(a, 0x786a7a01u); a_miss(x, 1, 1, 0);
+        }
     }
 }
 
