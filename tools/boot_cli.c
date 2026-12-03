@@ -12,6 +12,13 @@
 #include <signal.h>
 #include <dlfcn.h>
 #include <ucontext.h>
+#include <signal.h>
+#include <sys/time.h>
+extern volatile int a64_phase;
+static volatile unsigned long phase_n[6];
+static void phase_tick(int sg) { (void)sg; int p = a64_phase; if (p < 0 || p > 5) p = 0; phase_n[p]++; }
+static void phase_report(void) { static const char *nm[6] = { "outside-run", "dispatch", "native", "interp", "compile", "hle" }; unsigned long t = 0; for (int k = 0; k < 6; k++) t += phase_n[k]; if (!t) return;
+    fprintf(stderr, "[phase] ms=%lu", t); for (int k = 0; k < 6; k++) fprintf(stderr, " %s=%.1f%%", nm[k], 100.0 * (double)phase_n[k] / (double)t); fprintf(stderr, "\n"); }
 int main(int, char **);
 static A64 *g_cpu;
 static void on_segv(int sig, siginfo_t *si, void *uc) {
@@ -42,6 +49,10 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[fnw] %llx:", (unsigned long long)(va & 0xfffffffffull));
         for (uint64_t z = 0; z < len; z += 4) { uint32_t w = 0; uint8_t *q = a64m_ram_at(m, va + z - KV + KB, 4); if (q) memcpy(&w, q, 4); fprintf(stderr, " %08x", w); }
         fprintf(stderr, "\n"); df = *e == ',' ? e + 1 : e; } }
+    if (getenv("XN_PHASE")) {   /* 0.4.754: where the wall time goes: SIGPROF every ms, counted by the phase the run loop was in */
+        static const char *nm[6] = { "outside-run", "dispatch", "native", "interp", "compile", "hle" };
+        (void)nm; struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = phase_tick; sigaction(SIGPROF, &sa, NULL);
+        struct itimerval it = { { 0, 1000 }, { 0, 1000 } }; setitimer(ITIMER_PROF, &it, NULL); atexit(phase_report); }
     { const char *hp = getenv("XN_HIST_PC"); if (hp) a64m_cpu(m)->hist_pc = strtoull(hp, 0, 16); } a64m_cpu(m)->cr_on = 1; a64m_cpu(m)->snap_pc = 0xfffffff007a44164ull;   /* 0.4.138 diagnostic; 0.4.212: snapshot at the first entry of panic() */
     /* 0.4.706 sampling profiler (XN_SAMPLE=1): runs in odd slices of 1009 steps and records the PC; aggregated per kernel function entry (nearest preceding PACIBSP) or per 256-byte EL0 block */
     struct { uint64_t key; uint64_t n; int el; } *sp = NULL; const unsigned SPN = 1u << 18; uint64_t nsamp = 0, el0s = 0, idles = 0; unsigned slice = 200000;

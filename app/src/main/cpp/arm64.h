@@ -26,6 +26,7 @@
 #include <stdbool.h>
 #ifdef __cplusplus
 extern "C" {
+extern volatile int a64_phase;
 #endif
 
 typedef void (*A64Out)(void *ud, const char *buf, size_t len);

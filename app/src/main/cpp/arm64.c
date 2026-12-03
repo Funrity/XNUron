@@ -1251,6 +1251,7 @@ static int exec(A64 *c, uint32_t i, uint64_t *next) {
  *  - every page it touches is plain RAM, mapped, and (for stores) writable, and the framebuffer rows do not overlap what is read,
  *  - no timer interrupt would fire inside the replaced instructions (the same rule the block cache uses).
  * Anything else declines and the instructions are interpreted as before. */
+volatile int a64_phase;   /* 0.4.754 XN_PHASE sampler: 0 outside a64_run, 1 block dispatch, 2 native code, 3 interpreter, 4 compile, 5 HLE */
 #define HLE_WORDS 635u
 #define HLE_HASH 0x1dd27b9e71c22ae3ull
 static int hle_rd32(A64 *c, uint64_t va, uint32_t *w) {
@@ -1361,7 +1362,7 @@ static int hle_paint32(A64 *c) {
 static int hle_try(A64 *c) {
     if (c->hle_st == 0) c->hle_st = hle_verify(c) ? 1 : 2;
     if (c->hle_st != 1) return 0;
-    int r = hle_paint32(c);
+    a64_phase = 5; int r = hle_paint32(c); a64_phase = 3;
     if (r == 0) c->hle_decl++;
     return r;
 }
@@ -2163,7 +2164,7 @@ static int jit_try(A64 *c, uint64_t limit) {
         } else j->dead++;
 #ifdef JIT_NATIVE
         b->fn = NULL; b->bails = 0;
-        if (n) jit_compile(c, j, b, jit_ranges(c, NULL, NULL, NULL));
+        if (n) { a64_phase = 4; jit_compile(c, j, b, jit_ranges(c, NULL, NULL, NULL)); a64_phase = 1; }
 #endif
     }
     unsigned n = b->n;
@@ -2192,11 +2193,11 @@ static int jit_try(A64 *c, uint64_t limit) {
     for (;;) {
         int r;
 #ifdef JIT_NATIVE
-        if (b->cg != j->cgen && b->n) jit_compile(c, j, b, ws0);
+        if (b->cg != j->cgen && b->n) { a64_phase = 4; jit_compile(c, j, b, ws0); a64_phase = 1; }
         if (b->fn && b->mmu == mm0 && b->wsig == ws0 && !c->vw_val) {
             c->jit_g0 = c->jit_smc; c->jit_cur = b; if (b->vc) *b->vc = c->jit_ver; c->jit_lim = c->steps + budget;
             const uint64_t s0 = c->steps;
-            r = b->fn(c);
+            a64_phase = 2; r = b->fn(c); a64_phase = 1;
             j->nruns += c->jit_dn; c->jit_dn = 0; j->ops += c->steps - s0;
             if (r) return r < 0 ? -1 : 1;
             b = (JBlk *)c->jit_cur;                    /* the last block of the (possibly linked) chain */
@@ -2247,10 +2248,11 @@ int a64_run(A64 *c, uint64_t max_steps) {
     }
     uint64_t limit = c->steps + max_steps;
     while (!c->halted && c->steps < limit) {
-        { int jr = jit_try(c, limit); if (jr < 0) return -1; if (jr) continue; }
-        if (step(c)) return -1;
-        if (c->idle) return A64_RUN_IDLE;
+        a64_phase = 1; { int jr = jit_try(c, limit); if (jr < 0) { a64_phase = 0; return -1; } if (jr) continue; }
+        a64_phase = 3; if (step(c)) { a64_phase = 0; return -1; }
+        if (c->idle) { a64_phase = 0; return A64_RUN_IDLE; }
     }
+    a64_phase = 0;
     return c->halted ? 0 : 1;
 }
 
