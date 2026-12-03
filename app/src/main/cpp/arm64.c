@@ -1251,7 +1251,7 @@ static int exec(A64 *c, uint32_t i, uint64_t *next) {
  *  - every page it touches is plain RAM, mapped, and (for stores) writable, and the framebuffer rows do not overlap what is read,
  *  - no timer interrupt would fire inside the replaced instructions (the same rule the block cache uses).
  * Anything else declines and the instructions are interpreted as before. */
-volatile int a64_phase;   /* 0.4.754 XN_PHASE sampler: 0 outside a64_run, 1 block dispatch, 2 native code, 3 interpreter, 4 compile, 5 HLE */
+volatile int a64_phase; unsigned a64_jit_wraps;   /* 0.4.754 XN_PHASE sampler: 0 outside a64_run, 1 block dispatch, 2 native code, 3 interpreter, 4 compile, 5 HLE */
 #define HLE_WORDS 635u
 #define HLE_HASH 0x1dd27b9e71c22ae3ull
 static int hle_rd32(A64 *c, uint64_t va, uint32_t *w) {
@@ -1609,7 +1609,7 @@ static JitSt *jit_get(A64 *c) {
     j->nonat = 1;
 #endif
     if (!j->off) { j->tab = calloc((size_t)1 << JB_BITS, sizeof(JBlk)); j->cnt = calloc((size_t)1 << 16, sizeof(uint16_t)); j->cp = calloc((c->size >> 12) + 2, sizeof(uint16_t)); if (!j->tab || !j->cnt || !j->cp) j->off = 1; else { c->jit_gen = 1; c->jit_cp = j->cp; } }
-    if (!j->off) { j->vcap = (size_t)1 << 19; j->vpool = calloc(j->vcap, sizeof(uint64_t)); if (!j->vpool) j->nonat = 1; }
+    if (!j->off) { j->vcap = (size_t)1 << 22;   /* 4M cells (32 MB of lazily touched memory): at 512K the pool, not the code buffer, forced a full recompile every ~0.5M compiles */ j->vpool = calloc(j->vcap, sizeof(uint64_t)); if (!j->vpool) j->nonat = 1; }
     if (!c->jit_ver) c->jit_ver = 1;   /* 0 is the 'never valid' stamp of a direct-link cell */
     c->jit = j;
     return j;
@@ -2007,7 +2007,7 @@ static void jit_compile(A64 *c, JitSt *j, JBlk *b, uint64_t ws) {
     if (b->vc) *b->vc = 0;   /* a link into the old code of this slot must never validate again */
     b->vc = NULL; b->body = NULL; b->lkp[0] = b->lkp[1] = NULL; b->lkto[0] = b->lkto[1] = NULL;
     if (j->nonat || !j->cbuf) return;
-    if (j->cpos + 65536 > j->ccap || j->vn + 1 > j->vcap) { j->cpos = 0; j->cgen++; j->vn = 0; memset(j->vpool, 0, j->vcap * sizeof(uint64_t)); b->cg = j->cgen; }   /* buffer full: every block's code is stale, recompiled lazily on its next run */
+    if (j->cpos + 65536 > j->ccap || j->vn + 1 > j->vcap) { j->cpos = 0; j->cgen++; a64_jit_wraps++; j->vn = 0; memset(j->vpool, 0, j->vcap * sizeof(uint64_t)); b->cg = j->cgen; }   /* buffer full: every block's code is stale, recompiled lazily on its next run */
     if (!jx_buf) { jx_buf = calloc(1, sizeof *jx_buf); if (!jx_buf) { j->nonat = 1; return; } }
     JX *x = jx_buf;
     x->a.base = x->a.p = j->cbuf + j->cpos; x->a.end = j->cbuf + j->ccap; x->a.err = 0;
@@ -2042,7 +2042,7 @@ static void jit_compile(A64 *c, JitSt *j, JBlk *b, uint64_t ws) {
     if (j->nonat || !j->cbuf) return;
     if (b->vc) *b->vc = 0;   /* a link into the old code of this slot must never validate again */
     b->vc = NULL; b->body = NULL; b->lkp[0] = b->lkp[1] = NULL; b->lkto[0] = b->lkto[1] = NULL;
-    if (j->cpos + 65536 > j->ccap || j->vn + 1 > j->vcap) { j->cpos = 0; j->cgen++; j->vn = 0; memset(j->vpool, 0, j->vcap * sizeof(uint64_t)); b->cg = j->cgen; }
+    if (j->cpos + 65536 > j->ccap || j->vn + 1 > j->vcap) { j->cpos = 0; j->cgen++; a64_jit_wraps++; j->vn = 0; memset(j->vpool, 0, j->vcap * sizeof(uint64_t)); b->cg = j->cgen; }
     if (!ja_buf) { ja_buf = calloc(1, sizeof *ja_buf); if (!ja_buf) { j->nonat = 1; return; } }
     JA *x = ja_buf;
     uint8_t *wb = (j->cmode == 2 ? j->cwbuf : j->cbuf) + j->cpos;   /* where we write; the executable address is cbuf + cpos */

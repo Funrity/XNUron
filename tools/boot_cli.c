@@ -16,6 +16,7 @@
 #include <sys/time.h>
 extern volatile int a64_phase;
 static volatile unsigned long phase_n[6];
+extern unsigned a64_jit_wraps;
 static void phase_tick(int sg) { (void)sg; int p = a64_phase; if (p < 0 || p > 5) p = 0; phase_n[p]++; }
 static void phase_report(void) { static const char *nm[6] = { "outside-run", "dispatch", "native", "interp", "compile", "hle" }; unsigned long t = 0; for (int k = 0; k < 6; k++) t += phase_n[k]; if (!t) return;
     fprintf(stderr, "[phase] ms=%lu", t); for (int k = 0; k < 6; k++) fprintf(stderr, " %s=%.1f%%", nm[k], 100.0 * (double)phase_n[k] / (double)t); fprintf(stderr, "\n"); }
@@ -68,7 +69,7 @@ int main(int argc, char **argv) {
         for (int rank = 0; rank < 45; rank++) { unsigned bi = SPN; uint64_t bn = 0; for (unsigned q = 0; q < SPN; q++) if (sp[q].n > bn) { bn = sp[q].n; bi = q; } if (bi == SPN) break;
             fprintf(stderr, "[sample] %5.2f%%  EL%d %s %llx\n", 100.0 * bn / (nsamp + 1), sp[bi].el, (sp[bi].key & 3) == 0 ? "fn@" : (sp[bi].key & 3) == 1 ? "kernel-block" : "block", (unsigned long long)(sp[bi].key & 0xfffffffffull)); sp[bi].n = 0; } }
     a64m_log_flush(m);
-    { const A64 *hc = a64m_cpu(m); fprintf(stderr, "[hle] paint32 st=%d replaced=%llu declined=%llu steps-saved=%llu\n", hc->hle_st, (unsigned long long)hc->hle_calls, (unsigned long long)hc->hle_decl, (unsigned long long)hc->hle_saved); }
+    { const A64 *hc = a64m_cpu(m); fprintf(stderr, "[jit-wraps] code-buffer/version-pool wraps (each recompiles every live block): %u\n", a64_jit_wraps); fprintf(stderr, "[hle] paint32 st=%d replaced=%llu declined=%llu steps-saved=%llu\n", hc->hle_st, (unsigned long long)hc->hle_calls, (unsigned long long)hc->hle_decl, (unsigned long long)hc->hle_saved); }
     { uint64_t nr, nb, nc, nf; a64_jit_nstats(a64m_cpu(m), &nr, &nb, &nc, &nf); fprintf(stderr, "[jit-native] compiled=%llu failed=%llu native runs=%llu direct-links=%llu\n", (unsigned long long)nc, (unsigned long long)nf, (unsigned long long)nr, (unsigned long long)nb); }
     { uint64_t jr, jo, jb, jd; a64_jit_stats(a64m_cpu(m), &jr, &jo, &jb, &jd); fprintf(stderr, "[jit] blocks run=%llu, instructions through blocks=%llu (%.1f%% of steps, %.1f per block), blocks built=%llu, dead entries=%llu, gen=%u ver=%llu smc=%u\n", (unsigned long long)jr, (unsigned long long)jo, 100.0 * jo / (a64m_cpu(m)->steps + 1), jr ? (double)jo / jr : 0.0, (unsigned long long)jb, (unsigned long long)jd, a64m_cpu(m)->jit_gen, (unsigned long long)a64m_cpu(m)->jit_ver, a64m_cpu(m)->jit_smc); }
     if (getenv("XN_PHASE")) { struct itimerval z; memset(&z, 0, sizeof z); setitimer(ITIMER_PROF, &z, NULL); phase_report(); }   /* stop the sampler before the end-of-run diagnostics */
