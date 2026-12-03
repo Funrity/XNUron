@@ -36,6 +36,12 @@ int main(int argc, char **argv) {
     A64Machine *m = a64_attempt_ipsw(file_read, f, sz); if (!m) { fprintf(stderr, "out of memory\n"); return 2; }
     uint64_t steps = 0; A64MState st; clock_t t0 = clock(), tp = t0; uint64_t ph = 0, pm = 0;
     { struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = on_segv; sa.sa_flags = SA_SIGINFO; sigaction(SIGSEGV, &sa, NULL); g_cpu = a64m_cpu(m); }
+    { /* 0.4.750 diagnostic (changes nothing): XN_DUMPFN="7b85600+800,8d24680+1800" prints the kernel-image words at 0xfffffff0<hex>.. as "[fnw] <va>: <words>" (kernel text is static, so a run of 1 M steps is enough); disassemble offline with llvm-objdump */
+      const char *df = getenv("XN_DUMPFN"); const uint64_t KB = 0x801004000ull, KV = 0xfffffff007004000ull;
+      while (df && *df) { char *e; uint64_t va = 0xfffffff000000000ull | strtoull(df, &e, 16); if (*e != '+') break; uint64_t len = strtoull(e + 1, &e, 16);
+        fprintf(stderr, "[fnw] %llx:", (unsigned long long)(va & 0xfffffffffull));
+        for (uint64_t z = 0; z < len; z += 4) { uint32_t w = 0; uint8_t *q = a64m_ram_at(m, va + z - KV + KB, 4); if (q) memcpy(&w, q, 4); fprintf(stderr, " %08x", w); }
+        fprintf(stderr, "\n"); df = *e == ',' ? e + 1 : e; } }
     { const char *hp = getenv("XN_HIST_PC"); if (hp) a64m_cpu(m)->hist_pc = strtoull(hp, 0, 16); } a64m_cpu(m)->cr_on = 1; a64m_cpu(m)->snap_pc = 0xfffffff007a44164ull;   /* 0.4.138 diagnostic; 0.4.212: snapshot at the first entry of panic() */
     /* 0.4.706 sampling profiler (XN_SAMPLE=1): runs in odd slices of 1009 steps and records the PC; aggregated per kernel function entry (nearest preceding PACIBSP) or per 256-byte EL0 block */
     struct { uint64_t key; uint64_t n; int el; } *sp = NULL; const unsigned SPN = 1u << 18; uint64_t nsamp = 0, el0s = 0, idles = 0; unsigned slice = 200000;
