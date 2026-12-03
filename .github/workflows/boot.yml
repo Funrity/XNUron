@@ -30,6 +30,9 @@ on:
       sample:
         description: "PC sampling profile (1 sample / 100003 steps), prints top functions"
         default: "false"
+      abref:
+        description: "reference run of the A/B: nojit (default) or nohle (native engine without kernel-function replacements)"
+        default: "nojit"
       nohle:
         description: "XN_NOHLE=1: kernel function replacements off (A/B)"
         default: "false"
@@ -94,7 +97,8 @@ jobs:
           [ -n "${{ inputs.hist_pc }}" ] && export XN_HIST_PC="${{ inputs.hist_pc }}"
           [ -n "${{ inputs.dumpfn }}" ] && export XN_DUMPFN="${{ inputs.dumpfn }}"
           if [ "${{ inputs.ab }}" = true ]; then
-            XN_NOJIT=1 XN_NOHLE=1 ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" 2>&1 >/dev/null | grep -aE "^\[prof\] total|^\[hle\] |^\[exc\] sync exception #[0-7] |^\[cpu\]" | sed "s/^/[ab-nojit] /" > ab.txt || true
+            if [ "${{ inputs.abref }}" = nohle ]; then REFENV="XN_NOHLE=1"; else REFENV="XN_NOJIT=1 XN_NOHLE=1"; fi
+            env $REFENV ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" 2>&1 >/dev/null | grep -aE "^\[prof\] total|^\[hle\] |^\[exc\] sync exception #[0-7] |^\[cpu\]" | sed "s/^/[ab-nojit] /" > ab.txt || true
           fi
           if [ "${{ inputs.perf }}" = true ]; then
             sudo apt-get install -y linux-tools-common linux-tools-$(uname -r) linux-tools-generic >/dev/null 2>&1 || sudo apt-get install -y linux-tools-generic >/dev/null 2>&1; PERF=$(find /usr/lib /usr/bin /usr/sbin -name perf -type f 2>/dev/null | grep -v '/perf/' | head -1); echo "perf: $PERF"; [ -n "$PERF" ] || PERF=true; sudo sysctl -w kernel.perf_event_paranoid=-1 >/dev/null
