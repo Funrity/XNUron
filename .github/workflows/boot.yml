@@ -30,6 +30,9 @@ on:
       sample:
         description: "PC sampling profile (1 sample / 100003 steps), prints top functions"
         default: "false"
+      nohle:
+        description: "XN_NOHLE=1: kernel function replacements off (A/B)"
+        default: "false"
       sample64:
         description: "with sample: kernel PCs bucketed by 64 bytes instead of by function"
         default: "false"
@@ -85,6 +88,7 @@ jobs:
           [ "${{ inputs.sample }}" = true ] && export XN_SAMPLE=1; [ "${{ inputs.sample64 }}" = true ] && export XN_SAMPLE=2
           [ "${{ inputs.quiet }}" = true ] && export XN_QUIET=1
           [ "${{ inputs.nojit }}" = true ] && export XN_NOJIT=1
+          [ "${{ inputs.nohle }}" = true ] && export XN_NOHLE=1
           [ "${{ inputs.nofb }}" = true ] && export XN_NOFB=1
           [ "${{ inputs.jhist }}" = true ] && export XN_JIT_HIST=1
           [ -n "${{ inputs.hist_pc }}" ] && export XN_HIST_PC="${{ inputs.hist_pc }}"
