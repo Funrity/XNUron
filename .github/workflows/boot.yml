@@ -36,6 +36,9 @@ on:
       phase:
         description: "XN_PHASE: sample the run loop phase (dispatch/native/interp/compile/hle) every ms and print [phase]"
         default: "false"
+      capk:
+        description: "XN_JIT_CAPK: native code buffer size in KiB (default 65536)"
+        default: ""
       nohle:
         description: "XN_NOHLE=1: kernel function replacements off (A/B)"
         default: "false"
@@ -96,6 +99,7 @@ jobs:
           [ "${{ inputs.nojit }}" = true ] && export XN_NOJIT=1
           [ "${{ inputs.nohle }}" = true ] && export XN_NOHLE=1
           [ "${{ inputs.phase }}" = true ] && export XN_PHASE=1
+          [ -n "${{ inputs.capk }}" ] && export XN_JIT_CAPK="${{ inputs.capk }}"
           [ "${{ inputs.nofb }}" = true ] && export XN_NOFB=1
           [ "${{ inputs.jhist }}" = true ] && export XN_JIT_HIST=1
           [ -n "${{ inputs.hist_pc }}" ] && export XN_HIST_PC="${{ inputs.hist_pc }}"
