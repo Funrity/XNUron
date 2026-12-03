@@ -1282,6 +1282,13 @@ static int hle_pages_ok(A64 *c, uint64_t va, uint64_t len, int wr) {
     }
     return 1;
 }
+/* host pointer for a range inside one page (translated once, same checks as hle_pages_ok), NULL when it spans pages */
+static uint8_t *hle_hp(A64 *c, uint64_t va, unsigned len, int wr) {
+    if ((va & 0xfff) + len > 0x1000) return NULL;
+    uint64_t pa = va;
+    if (MMU_ON(c)) { if (xlate(c, va, &pa) >= 0) return NULL; if (wr && (c->last_ro & 1) && !((va >> 55) & 1)) return NULL; }
+    return ptr(c, pa, len);
+}
 static int hle_ovl(uint64_t a, uint64_t al, uint64_t b, uint64_t bl) { return a < b + bl && b < a + al; }
 static int hle_paint32(A64 *c) {
     const uint64_t V = c->hle_k[0];
@@ -1308,7 +1315,10 @@ static int hle_paint32(A64 *c) {
     }
     uint64_t Aq, Bq; if (ld(c, c->hle_k[3], 2, &Aq) || ld(c, c->hle_k[4], 2, &Bq)) return 0;
     const uint32_t A = (uint32_t)Aq, B = (uint32_t)Bq;
-    uint32_t G[128], P[128]; for (int k = 0; k < 128; k++) { uint64_t v; if (ld(c, x9 + 4ull * k, 2, &v)) return 0; G[k] = (uint32_t)v; if (pv0) { if (ld(c, pv0 + 4ull * k, 2, &v)) return 0; P[k] = (uint32_t)v; } }
+    uint32_t G[128], P[128];
+    { const uint8_t *gp = hle_hp(c, x9, 512, 0), *pp = pv0 ? hle_hp(c, pv0, 512, 0) : NULL;
+      if (gp) memcpy(G, gp, 512); else for (int k = 0; k < 128; k++) { uint64_t v; if (ld(c, x9 + 4ull * k, 2, &v)) return 0; G[k] = (uint32_t)v; }
+      if (pv0) { if (pp) memcpy(P, pp, 512); else for (int k = 0; k < 128; k++) { uint64_t v; if (ld(c, pv0 + 4ull * k, 2, &v)) return 0; P[k] = (uint32_t)v; } } }
     /* the exact path: 30 instructions up to the branch on w3, 7 more to the loop, 16 rows, `b`, `ret` */
     uint64_t n = 30 + 7 + 2; uint64_t x0 = c->x[0], x1 = c->x[1], x16 = 0, x17 = 0; uint32_t wr[128]; unsigned wmask[4] = { 0, 0, 0, 0 };
     uint64_t x15 = pv0; const int cmpmode = pv0 != 0; unsigned pi = 0; (void)pi;
@@ -1335,7 +1345,13 @@ static int hle_paint32(A64 *c) {
         if ((c->cntv_ctl & 3) == 1 && c->cntv_cval > now && c->cntv_cval - now < n) return 0;
         if ((c->cntp_ctl & 3) == 1 && c->cntp_cval > now && c->cntp_cval - now < n) return 0;
     }
-    for (int r = 0; r < 16; r++) for (int k = 0; k < 8; k++) { const int q = r * 8 + k; if (wmask[q >> 5] & (1u << (q & 31))) { if (st(c, x10 + (uint64_t)r * rb + 4ull * k, 2, wr[q])) return -1; } }
+    const int slow = c->mw_any || c->vw_val;   /* watch points / value watch need every store to go through st() */
+    for (int r = 0; r < 16; r++) {
+        const uint64_t ra = x10 + (uint64_t)r * rb; uint8_t *hp = slow ? NULL : hle_hp(c, ra, 32, 1); int any = 0;
+        for (int k = 0; k < 8; k++) { const int q = r * 8 + k; if (!(wmask[q >> 5] & (1u << (q & 31)))) continue;
+            if (hp) { memcpy(hp + 4 * k, &wr[q], 4); any = 1; } else if (st(c, ra + 4ull * k, 2, wr[q])) return -1; }
+        if (any) jit_store_chk(c, hp, 32);
+    }
     c->x[0] = x0 & 0xffffffffull; c->x[1] = x1; c->x[8] = V; c->x[9] = x9; c->x[10] = x10 + 16ull * rb; c->x[11] = 512; c->x[12] = c->hle_k[5]; c->x[13] = c->hle_k[6];
     c->x[14] = x9 + 512; c->x[15] = cmpmode ? x15 : 0; c->x[16] = rb; c->x[17] = x17;
     c->n = 0; c->z = 1; c->c = 1; c->v = 0;
