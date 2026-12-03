@@ -17,7 +17,7 @@
 extern volatile int a64_phase;
 static volatile unsigned long phase_n[6];
 extern unsigned a64_jit_wraps;
-extern uint32_t *a64_ihist;
+extern uint32_t *a64_ihist, a64_iw[4096], a64_iwex[4096];
 static void phase_tick(int sg) { (void)sg; int p = a64_phase; if (p < 0 || p > 5) p = 0; phase_n[p]++; }
 static void phase_report(void) { static const char *nm[6] = { "outside-run", "dispatch", "native", "interp", "compile", "hle" }; unsigned long t = 0; for (int k = 0; k < 6; k++) t += phase_n[k]; if (!t) return;
     fprintf(stderr, "[phase] ms=%lu", t); for (int k = 0; k < 6; k++) fprintf(stderr, " %s=%.1f%%", nm[k], 100.0 * (double)phase_n[k] / (double)t); fprintf(stderr, "\n"); }
@@ -76,7 +76,9 @@ int main(int argc, char **argv) {
     { uint64_t jr, jo, jb, jd; a64_jit_stats(a64m_cpu(m), &jr, &jo, &jb, &jd); fprintf(stderr, "[jit] blocks run=%llu, instructions through blocks=%llu (%.1f%% of steps, %.1f per block), blocks built=%llu, dead entries=%llu, gen=%u ver=%llu smc=%u\n", (unsigned long long)jr, (unsigned long long)jo, 100.0 * jo / (a64m_cpu(m)->steps + 1), jr ? (double)jo / jr : 0.0, (unsigned long long)jb, (unsigned long long)jd, a64m_cpu(m)->jit_gen, (unsigned long long)a64m_cpu(m)->jit_ver, a64m_cpu(m)->jit_smc); }
     if (a64_ihist) { uint64_t tot = 0; for (unsigned k = 0; k < (1u << 20); k++) tot += a64_ihist[k]; fprintf(stderr, "[isample] %llu interpreted steps; top 64-byte kernel buckets:\n", (unsigned long long)tot);
         for (int r = 0; r < 30; r++) { unsigned bi = 0; for (unsigned k = 1; k < (1u << 20); k++) if (a64_ihist[k] > a64_ihist[bi]) bi = k; if (!a64_ihist[bi]) break;
-            fprintf(stderr, "[isample] %5.2f%% %llx\n", 100.0 * a64_ihist[bi] / (double)tot, (unsigned long long)(0xfffffff007004000ull + ((uint64_t)bi << 6)) & 0xfffffffffull); a64_ihist[bi] = 0; } }
+            fprintf(stderr, "[isample] %5.2f%% %llx\n", 100.0 * a64_ihist[bi] / (double)tot, (unsigned long long)(0xfffffff007004000ull + ((uint64_t)bi << 6)) & 0xfffffffffull); a64_ihist[bi] = 0; }
+        for (int r = 0; r < 25; r++) { unsigned bi = 0; for (unsigned k = 1; k < 4096; k++) if (a64_iw[k] > a64_iw[bi]) bi = k; if (!a64_iw[bi]) break;
+            fprintf(stderr, "[isample-op] %5.2f%% word>>20=%03x e.g. %08x\n", 100.0 * a64_iw[bi] / (double)tot, bi, a64_iwex[bi]); a64_iw[bi] = 0; } }
     if (getenv("XN_PHASE")) { struct itimerval z; memset(&z, 0, sizeof z); setitimer(ITIMER_PROF, &z, NULL); phase_report(); }   /* stop the sampler before the end-of-run diagnostics */
     { A64 *c = a64m_cpu(m); double w = (double)(clock() - t0) / CLOCKS_PER_SEC; fprintf(stderr, "[prof] total %llu steps in %.1f s cpu = %.2f M steps/s; tlb hit=%llu miss(walk)=%llu flush=%llu (miss %.3f%% of translations, %.1f steps per flush); wfi slept=%llu cnt_skip=%llu ifetch-page-cache hits=%llu\n", (unsigned long long)c->steps, w, c->steps / w / 1e6, (unsigned long long)c->pf_hit, (unsigned long long)c->pf_miss, (unsigned long long)c->pf_flush, 100.0 * c->pf_miss / (double)(c->pf_hit + c->pf_miss + 1), c->pf_flush ? (double)c->steps / c->pf_flush : 0.0, (unsigned long long)c->wfi_slept, (unsigned long long)c->cnt_skip, (unsigned long long)c->pf_ifhit); }
     size_t off = 0, n; char *b = malloc(65536);
