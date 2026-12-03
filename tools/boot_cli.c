@@ -52,7 +52,7 @@ int main(int argc, char **argv) {
     if (getenv("XN_PHASE")) {   /* 0.4.754: where the wall time goes: SIGPROF every ms, counted by the phase the run loop was in */
         static const char *nm[6] = { "outside-run", "dispatch", "native", "interp", "compile", "hle" };
         (void)nm; struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = phase_tick; sigaction(SIGPROF, &sa, NULL);
-        struct itimerval it = { { 0, 1000 }, { 0, 1000 } }; setitimer(ITIMER_PROF, &it, NULL); atexit(phase_report); }
+        struct itimerval it = { { 0, 1000 }, { 0, 1000 } }; setitimer(ITIMER_PROF, &it, NULL); }
     { const char *hp = getenv("XN_HIST_PC"); if (hp) a64m_cpu(m)->hist_pc = strtoull(hp, 0, 16); } a64m_cpu(m)->cr_on = 1; a64m_cpu(m)->snap_pc = 0xfffffff007a44164ull;   /* 0.4.138 diagnostic; 0.4.212: snapshot at the first entry of panic() */
     /* 0.4.706 sampling profiler (XN_SAMPLE=1): runs in odd slices of 1009 steps and records the PC; aggregated per kernel function entry (nearest preceding PACIBSP) or per 256-byte EL0 block */
     struct { uint64_t key; uint64_t n; int el; } *sp = NULL; const unsigned SPN = 1u << 18; uint64_t nsamp = 0, el0s = 0, idles = 0; unsigned slice = 200000;
@@ -71,6 +71,7 @@ int main(int argc, char **argv) {
     { const A64 *hc = a64m_cpu(m); fprintf(stderr, "[hle] paint32 st=%d replaced=%llu declined=%llu steps-saved=%llu\n", hc->hle_st, (unsigned long long)hc->hle_calls, (unsigned long long)hc->hle_decl, (unsigned long long)hc->hle_saved); }
     { uint64_t nr, nb, nc, nf; a64_jit_nstats(a64m_cpu(m), &nr, &nb, &nc, &nf); fprintf(stderr, "[jit-native] compiled=%llu failed=%llu native runs=%llu direct-links=%llu\n", (unsigned long long)nc, (unsigned long long)nf, (unsigned long long)nr, (unsigned long long)nb); }
     { uint64_t jr, jo, jb, jd; a64_jit_stats(a64m_cpu(m), &jr, &jo, &jb, &jd); fprintf(stderr, "[jit] blocks run=%llu, instructions through blocks=%llu (%.1f%% of steps, %.1f per block), blocks built=%llu, dead entries=%llu, gen=%u ver=%llu smc=%u\n", (unsigned long long)jr, (unsigned long long)jo, 100.0 * jo / (a64m_cpu(m)->steps + 1), jr ? (double)jo / jr : 0.0, (unsigned long long)jb, (unsigned long long)jd, a64m_cpu(m)->jit_gen, (unsigned long long)a64m_cpu(m)->jit_ver, a64m_cpu(m)->jit_smc); }
+    if (getenv("XN_PHASE")) { struct itimerval z; memset(&z, 0, sizeof z); setitimer(ITIMER_PROF, &z, NULL); phase_report(); }   /* stop the sampler before the end-of-run diagnostics */
     { A64 *c = a64m_cpu(m); double w = (double)(clock() - t0) / CLOCKS_PER_SEC; fprintf(stderr, "[prof] total %llu steps in %.1f s cpu = %.2f M steps/s; tlb hit=%llu miss(walk)=%llu flush=%llu (miss %.3f%% of translations, %.1f steps per flush); wfi slept=%llu cnt_skip=%llu ifetch-page-cache hits=%llu\n", (unsigned long long)c->steps, w, c->steps / w / 1e6, (unsigned long long)c->pf_hit, (unsigned long long)c->pf_miss, (unsigned long long)c->pf_flush, 100.0 * c->pf_miss / (double)(c->pf_hit + c->pf_miss + 1), c->pf_flush ? (double)c->steps / c->pf_flush : 0.0, (unsigned long long)c->wfi_slept, (unsigned long long)c->cnt_skip, (unsigned long long)c->pf_ifhit); }
     size_t off = 0, n; char *b = malloc(65536);
     while ((n = a64m_log_read(m, off, b, 65536)) > 0) { fwrite(b, 1, n, stdout); off += n; }
