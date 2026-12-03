@@ -39,6 +39,9 @@ on:
       capk:
         description: "XN_JIT_CAPK: native code buffer size in KiB (default 65536)"
         default: ""
+      jbbits:
+        description: "-DJB_BITS=N: log2 of the block table entries (default 14)"
+        default: ""
       nohle:
         description: "XN_NOHLE=1: kernel function replacements off (A/B)"
         default: "false"
@@ -78,7 +81,8 @@ jobs:
           C=app/src/main/cpp; LZ=$C/lzfse
           PG=''; [ "${{ inputs.profile }}" = true ] && PG=-pg; [ "${{ inputs.perf }}" = true ] && PG='-g -fno-omit-frame-pointer'
           LTO=-flto; [ "${{ inputs.profile }}" = true ] && LTO=
-          gcc -O3 $LTO -w $PG -I$C -o boot_cli tools/boot_cli.c $C/attempt.c $C/macho.c $C/machine.c $C/arm64.c $C/inspect.c $C/img4.c $C/zipinfo.c \
+          JBB=''; [ -n "${{ inputs.jbbits }}" ] && JBB=-DJB_BITS=${{ inputs.jbbits }}
+          gcc -O3 $LTO -w $PG $JBB -I$C -o boot_cli tools/boot_cli.c $C/attempt.c $C/macho.c $C/machine.c $C/arm64.c $C/inspect.c $C/img4.c $C/zipinfo.c \
             $LZ/lzfse_decode.c $LZ/lzfse_decode_base.c $LZ/lzfse_fse.c $LZ/lzvn_decode_base.c -lm -lz -lpthread
       - name: IPSW cache (only to save download time; the file comes from Apple's public server)
         uses: actions/cache@v4

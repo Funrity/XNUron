@@ -1541,7 +1541,9 @@ int a64_add_device(A64 *c, const A64Dev *d) {
  * XN_NOJIT=1 disables it, XN_JIT_THR=n sets the hotness threshold (1 = every pc: used to run the whole test-suite through blocks).
  * ---------------------------------------------------------------------------------------------- */
 #define JB_MAX 32
+#ifndef JB_BITS
 #define JB_BITS 14
+#endif
 enum { K_GEN = 0, K_NOP, K_ADDI, K_ADDR, K_LOGI, K_LOGR, K_MOVW, K_ADR, K_BF, K_CSEL, K_LDST, K_LDP, K_B, K_BL, K_BCOND, K_CBZ, K_TBZ, K_BR, K_MUL, K_MULH, K_ADC, K_ADDX, K_CCMP, K_SHV, K_UN1, K_XPAC, K_VLDST, K_VLOG, K_FMOVG };
 typedef struct { uint8_t k, rd, rn, rm, sf, a1, a2, a3; uint64_t imm, imm2; } JOp;
 typedef struct JBlk { uint64_t pc; const uint8_t *host; uint32_t n, w0, gen; uint16_t pv, *cpp; uint32_t w[JB_MAX]; uint16_t po[JB_MAX]; JOp op[JB_MAX]; uint64_t fpc, tp[2], nv[2]; uint8_t nl; struct JBlk *nx[2]; int (*fn)(A64 *); uint64_t wsig; uint8_t mmu; uint16_t bails; uint32_t cg; uint64_t *vc; uint8_t *body, *lkp[2], *lkto[2]; } JBlk;
