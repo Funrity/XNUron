@@ -1241,6 +1241,114 @@ static int exec(A64 *c, uint32_t i, uint64_t *next) {
 }
 
 /* 0.4.688: rarely-armed diagnostic hooks moved out of the hot path of step(): they run only when pc hits a registered address (bloom filter) or a data-dependent hook is active. Behaviour unchanged. Returns 1 when the step was consumed (jmp hook). */
+/* ---------------------------------------------------------------------------------------------------------------------------------
+ * 0.4.752 HLE of the XNU video-console glyph painter (osfmk/console/video_console.c, 32 bpp, pre-rendered font, no attributes).
+ * It is the hottest kernel code of the boot (about 28% of all steps: 16 rows x 8 pixels of "if glyph pixel: foreground else background" with
+ * an optional skip of pixels equal to the previous glyph). The replacement is a C transliteration of the exact path through the compiled
+ * function (every register, flag, store and the step count are the ones the interpreter would produce); it runs only when
+ *  - the whole function (635 words incl. its jump table) hashes to the expected value (so another kernel or another build never matches),
+ *  - depth == 32, the pre-rendered font pointer is set, attributes (w3) == 0,
+ *  - every page it touches is plain RAM, mapped, and (for stores) writable, and the framebuffer rows do not overlap what is read,
+ *  - no timer interrupt would fire inside the replaced instructions (the same rule the block cache uses).
+ * Anything else declines and the instructions are interpreted as before. */
+#define HLE_WORDS 635u
+#define HLE_HASH 0x1dd27b9e71c22ae3ull
+static int hle_rd32(A64 *c, uint64_t va, uint32_t *w) {
+    uint64_t pa = va;
+    if (MMU_ON(c) && xlate(c, va, &pa) >= 0) return 0;
+    uint8_t *p = ptr(c, pa, 4); if (!p) return 0; memcpy(w, p, 4); return 1;
+}
+static uint64_t hle_adrp(uint32_t w, uint64_t pc) { int64_t im = (int64_t)((((w >> 5) & 0x7ffff) << 2) | ((w >> 29) & 3)); if (im & 0x100000) im -= 0x200000; return (pc & ~0xfffull) + (uint64_t)(im << 12); }
+static int hle_verify(A64 *c) {
+    const uint64_t E = c->hle_pc; uint32_t w[HLE_WORDS]; uint64_t h = 0xcbf29ce484222325ull;
+    for (unsigned k = 0; k < HLE_WORDS; k++) { if (!hle_rd32(c, E + 4ull * k, &w[k])) return 0; for (int b = 0; b < 4; b++) { h ^= (w[k] >> (8 * b)) & 0xff; h *= 0x100000001b3ull; } }
+    if (h != HLE_HASH) return 0;
+    #define WD(off) w[(off) / 4]
+    c->hle_k[0] = hle_adrp(WD(0x00), E) + ((WD(0x04) >> 10) & 0xfff);
+    c->hle_k[1] = hle_adrp(WD(0x2c), E + 0x2c) + ((WD(0x30) >> 10) & 0xfff) * 8;
+    c->hle_k[2] = hle_adrp(WD(0x38), E + 0x38) + ((WD(0x3c) >> 10) & 0xfff) * 4;
+    c->hle_k[3] = hle_adrp(WD(0x2ec), E + 0x2ec) + ((WD(0x31c) >> 10) & 0xfff) * 4;   /* A: background word */
+    c->hle_k[4] = hle_adrp(WD(0x2f0), E + 0x2f0) + ((WD(0x324) >> 10) & 0xfff) * 4;   /* B: foreground word */
+    c->hle_k[5] = hle_adrp(WD(0x2ec), E + 0x2ec);                                        /* value of x12 / x13 after the adrps */
+    c->hle_k[6] = hle_adrp(WD(0x2f0), E + 0x2f0);
+    #undef WD
+    return 1;
+}
+static int hle_pages_ok(A64 *c, uint64_t va, uint64_t len, int wr) {
+    for (uint64_t p = va & ~0xfffull; p < va + len; p += 0x1000) {
+        uint64_t q = p < va ? va : p, pa = q;
+        if (MMU_ON(c)) { if (xlate(c, q, &pa) >= 0) return 0; if (wr && (c->last_ro & 1) && !((q >> 55) & 1)) return 0; }
+        if (!ptr(c, pa, 1)) return 0;
+    }
+    return 1;
+}
+static int hle_ovl(uint64_t a, uint64_t al, uint64_t b, uint64_t bl) { return a < b + bl && b < a + al; }
+static int hle_paint32(A64 *c) {
+    const uint64_t V = c->hle_k[0];
+    uint64_t t; uint32_t depth, rb, gsz; uint64_t fbase, g1;
+    if (c->x[3] & 0xffffffffull) return 0;   /* attributes: the cursor / inverse paths are not replaced */
+    if (!hle_pages_ok(c, V + 8, 12, 0)) return 0;
+    if (ld(c, V + 8, 2, &t)) return 0; depth = (uint32_t)t; if (depth != 32) return 0;
+    if (ld(c, V + 12, 2, &t)) return 0; rb = (uint32_t)t;
+    if (ld(c, V + 16, 3, &fbase)) return 0;
+    if (!hle_pages_ok(c, c->hle_k[1], 8, 0) || !hle_pages_ok(c, c->hle_k[2], 4, 0)) return 0;
+    if (ld(c, c->hle_k[1], 3, &g1) || !g1) return 0;
+    if (ld(c, c->hle_k[2], 2, &t)) return 0; gsz = (uint32_t)t;
+    const uint32_t w0 = (uint32_t)c->x[0], w1 = (uint32_t)c->x[1], w2 = (uint32_t)c->x[2], w4 = (uint32_t)c->x[4], w5 = (uint32_t)c->x[5];
+    const uint64_t x9 = g1 + (uint64_t)(int64_t)(int32_t)(gsz * w2);
+    uint64_t x12 = g1 + (uint64_t)(int64_t)(int32_t)(gsz * w4);
+    if (w4 == 0) x12 = 0;
+    const uint64_t pv0 = w5 == 0 ? x12 : 0;
+    uint64_t x10 = fbase + (uint64_t)(uint32_t)(w0 << 5) + (uint64_t)(uint32_t)((w1 * rb) << 4);
+    if (!hle_pages_ok(c, c->hle_k[3], 4, 0) || !hle_pages_ok(c, c->hle_k[4], 4, 0) || !hle_pages_ok(c, x9, 512, 0) || (pv0 && !hle_pages_ok(c, pv0, 512, 0))) return 0;
+    for (int r = 0; r < 16; r++) {
+        const uint64_t ra = x10 + (uint64_t)r * rb;
+        if (!hle_pages_ok(c, ra, 32, 1)) return 0;
+        if (hle_ovl(ra, 32, x9, 512) || (pv0 && hle_ovl(ra, 32, pv0, 512)) || hle_ovl(ra, 32, c->hle_k[3], 4) || hle_ovl(ra, 32, c->hle_k[4], 4)) return 0;
+    }
+    uint64_t Aq, Bq; if (ld(c, c->hle_k[3], 2, &Aq) || ld(c, c->hle_k[4], 2, &Bq)) return 0;
+    const uint32_t A = (uint32_t)Aq, B = (uint32_t)Bq;
+    uint32_t G[128], P[128]; for (int k = 0; k < 128; k++) { uint64_t v; if (ld(c, x9 + 4ull * k, 2, &v)) return 0; G[k] = (uint32_t)v; if (pv0) { if (ld(c, pv0 + 4ull * k, 2, &v)) return 0; P[k] = (uint32_t)v; } }
+    /* the exact path: 30 instructions up to the branch on w3, 7 more to the loop, 16 rows, `b`, `ret` */
+    uint64_t n = 30 + 7 + 2; uint64_t x0 = c->x[0], x1 = c->x[1], x16 = 0, x17 = 0; uint32_t wr[128]; unsigned wmask[4] = { 0, 0, 0, 0 };
+    uint64_t x15 = pv0; const int cmpmode = pv0 != 0; unsigned pi = 0; (void)pi;
+    for (int r = 0; r < 16; r++) {
+        const uint32_t *g = &G[r * 8], *pp = cmpmode ? &P[r * 8] : NULL; n += 3;   /* add x17, ldr w16, cbz x15 */
+        for (int k = 0; k < 8; k++) {
+            const uint32_t gk = g[k];
+            int wrt;
+            if (cmpmode) { x0 = pp[k]; x15 += 4; n += 3; wrt = gk != pp[k]; } else wrt = 1;   /* NEXT_k: ldr w0,[x15],#4 ; cmp ; b.ne / b.eq */
+            if (wrt) {
+                x0 = (uint32_t)(A & ~gk); x1 = B; const uint32_t v = (B & gk) | (uint32_t)x0; wr[r * 8 + k] = v; wmask[(r * 8 + k) >> 5] |= 1u << ((r * 8 + k) & 31);
+                n += k == 0 ? 9 : k < 6 ? 10 : k == 6 ? 9 : 6;   /* WRITE_k including the loads and the cbz that follow the store */
+                if (k == 7) x17 = v;
+            } else if (k < 7) n += 3;   /* EQ_k: the two address updates and the jump to NEXT_{k+1} */
+            else x17 = gk;
+            (void)x16;
+        }
+        n += 6;   /* row end: add x14, ldr w16, add x10, add x11, cmp, b.ne */
+    }
+    /* register values at `ret` that depend on the path of the last pixel */
+    (void)x16;
+    if (c->mode == A64_MODE_SYSTEM) {
+        const uint64_t now = a64_counter(c);
+        if ((c->cntv_ctl & 3) == 1 && c->cntv_cval > now && c->cntv_cval - now < n) return 0;
+        if ((c->cntp_ctl & 3) == 1 && c->cntp_cval > now && c->cntp_cval - now < n) return 0;
+    }
+    for (int r = 0; r < 16; r++) for (int k = 0; k < 8; k++) { const int q = r * 8 + k; if (wmask[q >> 5] & (1u << (q & 31))) { if (st(c, x10 + (uint64_t)r * rb + 4ull * k, 2, wr[q])) return -1; } }
+    c->x[0] = x0 & 0xffffffffull; c->x[1] = x1; c->x[8] = V; c->x[9] = x9; c->x[10] = x10 + 16ull * rb; c->x[11] = 512; c->x[12] = c->hle_k[5]; c->x[13] = c->hle_k[6];
+    c->x[14] = x9 + 512; c->x[15] = cmpmode ? x15 : 0; c->x[16] = rb; c->x[17] = x17;
+    c->n = 0; c->z = 1; c->c = 1; c->v = 0;
+    c->pc = c->x[30]; c->steps += n; c->hle_calls++; c->hle_saved += n - 1;
+    return 1;
+}
+static int hle_try(A64 *c) {
+    if (c->hle_st == 0) c->hle_st = hle_verify(c) ? 1 : 2;
+    if (c->hle_st != 1) return 0;
+    int r = hle_paint32(c);
+    if (r == 0) c->hle_decl++;
+    return r;
+}
 __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t i) {
     if (__builtin_expect(c->e6_pc != 0, 0) && pc == 0xfffffff007ed1ca8ull) c->e6_arm = 1;   /* armed when load_init_program starts */
     if (__builtin_expect(c->e6_pc != 0, 0) && c->e6_arm && !c->e6_n && (i & 0xffc00000u) == 0xb9000000u && ((i >> 10) & 0xfff) == 21 && (i & 31) != 31 && ((i >> 5) & 31) != 31 && ((i >> 5) & 31) != 29 && (uint32_t)c->x[i & 31] == 6 && pc >= 0xfffffff007000000ull && pc < 0xfffffff00a800000ull) { c->e6_n = 1; c->e6_lr = c->x[30]; c->e6_x0 = pc; memcpy(c->e6_reg, c->x, sizeof c->e6_reg); for (unsigned hi = 0; hi < 64; hi++) c->e6_hist[hi] = c->pc_hist[(c->pc_hist_i + A64_PC_HIST - 64 + hi) % A64_PC_HIST]; }  /* 0.4.370: first kernel-text 32-bit store of 6 to [xN,#84] (b_error = ENXIO); e6_x0 holds the store pc */
@@ -1292,6 +1400,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
         if (!c->ct_on && pc == c->ct_arm_pc) { uint64_t q = 0; if ((c->ct_off == ~0ull ? (q = c->x[0], 0) : rt_rd(c, c->x[0] + c->ct_off, &q)) == 0 && (q & 0xffffffull) == c->ct_val) { c->ct_on = 1; c->ct_sp_page = c->sp >> 14; c->ct_last = 0; c->ct_cnt = 0; } }
         if (c->ct_on && (c->sp >> 14) == c->ct_sp_page) { if (pc != c->ct_last + 4 && c->ct_n < c->ct_cap && c->ct_n < 4096) c->ct_buf[c->ct_n++] = pc; c->ct_last = pc; if (++c->ct_cnt > c->ct_max || c->ct_n >= c->ct_cap) { c->ct_on = 0; c->ct_done = 1; } }
     }
+    if (__builtin_expect(c->hle_pc != 0, 0) && pc == c->hle_pc && hle_try(c) > 0) return 1;
     if (__builtin_expect(c->jmp_pc != 0, 0) && pc == c->jmp_pc) { c->jmp_n++; c->pc = c->jmp_to; c->steps++; return 1; }
     return 0;
 }
@@ -2103,7 +2212,7 @@ static int jit_try(A64 *c, uint64_t limit) {
 }
 static void wb_rebuild(A64 *c) {
     uint64_t l[] = { c->e6_pc ? 0xfffffff007ed1ca8ull : 0, c->nh_pc, c->nh_pc2, c->nh_pc3, c->cap_pc, c->hk_pc, c->wp_pc, c->wp_pc ? 0xfffffff0082e94dcull : 0, c->wp_pc ? 0xfffffff008075e48ull : 0, c->wp_pc ? 0xfffffff0082e9becull : 0,
-        c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->pp_pc, c->tr_pc, c->snap_pc, c->hist_pc, c->ctr_pc };
+        c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->pp_pc, c->tr_pc, c->snap_pc, c->hist_pc, c->ctr_pc, c->hle_pc };
     c->mw_any = (c->bh_hi && c->bh_n < 64) || (c->watch_hi && c->watch_n < 24) || (c->sw_hi && c->sw_n < 16) || (c->swb[0].hi && c->swb[0].n < 8) || (c->swb[1].hi && c->swb[1].n < 8);   /* 0.4.690: memory-watch recorders only while one can still record */
     memset(c->wb, 0, sizeof c->wb);
     for (unsigned k = 0; k < sizeof l / sizeof l[0]; k++) if (l[k]) c->wb[(l[k] >> 2) & 4095] = 1;

@@ -59,6 +59,10 @@ step "5b. differential fuzzer: native block backend vs interpreter (every block 
 gcc -O2 -w -I"$C" -o "$T/jitfuzz" "$ROOT/tests/fuzz/jitfuzz.c" "$C/arm64.c" -lm \
   && "$T/jitfuzz" "${JITFUZZ_CASES:-600000}" "${JITFUZZ_SEED:-1}" 3 2>&1 | grep -v '^\[jit-gate\]' | tee "$T/jitfuzz.out"
 grep -q ", mismatches 0$" "$T/jitfuzz.out" || { fail=1; echo "!!! FAILED: jitfuzz"; }
+step "5c. HLE differential test: kernel video-console glyph painter, compiled code vs C replacement"
+gcc -O2 -w -I"$C" -I"$ROOT/tests/fuzz" -o "$T/hlefuzz" "$ROOT/tests/fuzz/hlefuzz.c" "$C/arm64.c" -lm \
+  && "$T/hlefuzz" "${HLEFUZZ_CASES:-40000}" 1 2>&1 | tee "$T/hlefuzz.out"
+grep -q "mismatches 0$" "$T/hlefuzz.out" || { fail=1; echo "!!! FAILED: hlefuzz"; }
 
 if command -v javac >/dev/null 2>&1; then
   step "6. JNI glue from a plain JVM (same C sources as the APK)"
