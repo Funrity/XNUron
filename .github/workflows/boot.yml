@@ -30,6 +30,9 @@ on:
       sample:
         description: "PC sampling profile (1 sample / 100003 steps), prints top functions"
         default: "false"
+      sample64:
+        description: "with sample: kernel PCs bucketed by 64 bytes instead of by function"
+        default: "false"
       ab:
         description: "same-job A/B: first run with XN_NOJIT=1 (only its [prof] line is kept), then the normal run"
         default: "false"
@@ -79,7 +82,7 @@ jobs:
       - name: Run
         run: |
           set +e
-          [ "${{ inputs.sample }}" = true ] && export XN_SAMPLE=1
+          [ "${{ inputs.sample }}" = true ] && export XN_SAMPLE=1; [ "${{ inputs.sample64 }}" = true ] && export XN_SAMPLE=2
           [ "${{ inputs.quiet }}" = true ] && export XN_QUIET=1
           [ "${{ inputs.nojit }}" = true ] && export XN_NOJIT=1
           [ "${{ inputs.nofb }}" = true ] && export XN_NOFB=1
