@@ -1635,6 +1635,10 @@ static int jit_class(const A64 *c, uint32_t w) {
         else if ((w & 0x7e000000u) == 0x36000000u) return 2;                        /* TBZ / TBNZ */
         else if ((w & 0xfffffc1fu) == 0xd61f0000u || (w & 0xfffffc1fu) == 0xd65f0000u) return 2;   /* BR, RET */
         else if ((w & 0xfffffc1fu) == 0xd63f0000u) { }                             /* BLR */
+        else if ((w >> 25) == 0x6B && ((w >> 16) & 31) == 31 && (((w >> 10) & 63) == 2 || ((w >> 10) & 63) == 3) && ((((w >> 21) & 15) == 0) || (((w >> 21) & 15) == 8))) return 2;   /* BRAA/BRAB/BRAAZ/BRABZ: like BR, no signature check */
+        else if ((w >> 25) == 0x6B && ((w >> 16) & 31) == 31 && (((w >> 10) & 63) == 2 || ((w >> 10) & 63) == 3) && ((((w >> 21) & 15) == 1) || (((w >> 21) & 15) == 9))) { }   /* BLRAA/BLRAB/BLRAAZ/BLRABZ: like BLR */
+        else if ((w & 0xfffff01fu) == 0xd503301fu) return ((w >> 5) & 7) == 2 ? 0 : 1;   /* DSB/DMB/ISB/SB: no effect (CLREX clears the monitor: stays in exec) */
+        else if ((w & 0xffffffe0u) == 0xd538d080u || (w & 0xffffffe0u) == 0xd53bd040u || (w & 0xffffffe0u) == 0xd53bd060u) return 1;   /* MRS TPIDR_EL1 / TPIDR_EL0 / TPIDRRO_EL0: plain register reads, executed through exec() */
         else if (w == 0xd65f0bffu || w == 0xd65f0fffu) return 2;                   /* RETAA, RETAB */
         else if ((w & 0xfffff01fu) == 0xd503201fu) { unsigned h = (w >> 5) & 0x7f; return (h >= 2 && h <= 5) ? 0 : 1; }   /* HINT (NOP, PACIBSP, ...) but not WFE/WFI/SEV/SEVL */
         else return 0;
@@ -1777,6 +1781,8 @@ static void jit_decode(uint32_t i, uint64_t pc, JOp *o) {
         if (i == 0xd65f0bffu || i == 0xd65f0fffu) { o->k = K_BR; o->a1 = 2; o->rn = 30; return; }   /* RETAA/RETAB: return through LR, no signature check in this model */
         if ((i & 0xfffffc1fu) == 0xd61f0000u) { o->k = K_BR; o->a1 = 0; return; }
         if ((i & 0xfffffc1fu) == 0xd63f0000u) { o->k = K_BR; o->a1 = 1; return; }
+        if ((i >> 25) == 0x6B && ((i >> 16) & 31) == 31 && (((i >> 10) & 63) == 2 || ((i >> 10) & 63) == 3)) { unsigned oc = (i >> 21) & 15; if (oc == 0 || oc == 1 || oc == 8 || oc == 9) { o->k = K_BR; o->a1 = oc & 1; return; } }   /* BRAA/BLRAA families: target = Xn, no signature check (as in exec) */
+        if ((i & 0xfffff01fu) == 0xd503301fu && ((i >> 5) & 7) != 2) { o->k = K_NOP; return; }
         if ((i & 0xfffffc1fu) == 0xd65f0000u) { o->k = K_BR; o->a1 = 2; return; }
         if ((i & 0xfffff01fu) == 0xd503201fu) o->k = K_NOP;
         return;
