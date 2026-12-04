@@ -2236,7 +2236,7 @@ static int jit_try(A64 *c, uint64_t limit) {
 #endif
         uint64_t tgt = c->pc;
         int sl = ((b->nl & 1) && tgt == b->tp[0]) ? 0 : (((b->nl & 2) && tgt == b->tp[1]) ? 1 : -1);
-        if (__builtin_expect(a64_ihist != NULL, 0)) { const JOp *xo = &b->op[b->n - 1]; if (sl < 0) { if (xo->k == K_BR) a64_xt[xo->a1 > 2 ? 2 : xo->a1]++; else a64_xt[3]++; } else { JBlk *q = b->nx[sl]; a64_xt[!q || !q->n ? 4 : b->nv[sl] != c->jit_ver ? 5 : (q->pc != tgt || q->gen != c->jit_gen || q->pv != *q->cpp) ? 6 : q->n > budget ? 7 : 8]++; } }
+        if (__builtin_expect(a64_ihist != NULL && b->n, 0)) { const JOp *xo = &b->op[b->n - 1]; if (sl < 0) { if (xo->k == K_BR) a64_xt[xo->a1 > 2 ? 2 : xo->a1]++; else a64_xt[3]++; } else { JBlk *q = b->nx[sl]; a64_xt[!q || !q->n ? 4 : b->nv[sl] != c->jit_ver ? 5 : (q->pc != tgt || q->gen != c->jit_gen || q->pv != *q->cpp) ? 6 : q->n > budget ? 7 : 8]++; } }
         if (sl < 0) return 1;
         JBlk *nb = b->nx[sl];
         if (nb && nb->n && b->nv[sl] == c->jit_ver && nb->pc == tgt && nb->gen == c->jit_gen && nb->pv == *nb->cpp && nb->n <= budget) {
