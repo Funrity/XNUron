@@ -114,7 +114,18 @@ static void on_segv(int sig, siginfo_t *si, void *uc) {   /* a crash inside gene
     _exit(139);
 }
 
-static void reset(A64 *c, uint64_t seed, int cap) {
+#define TBL_OFF 0x300000u
+/* 0.4.760: every other pair of batches runs with the MMU on (16K granule, 39-bit VA, identity map of the RAM in 16 KiB pages, some of them read-only):
+ * the native soft-TLB fast path (tag compare + delta) is only reachable with translation enabled */
+static void build_tables(uint8_t *mem) {
+    uint64_t *l1 = (uint64_t *)(mem + TBL_OFF), *l2 = (uint64_t *)(mem + TBL_OFF + 0x4000), *l3 = (uint64_t *)(mem + TBL_OFF + 0x8000);
+    memset(mem + TBL_OFF, 0, 0xC000);
+    l1[0] = (BASE + TBL_OFF + 0x4000) | 3; l2[(BASE >> 25) & 0x7ff] = (BASE + TBL_OFF + 0x8000) | 3;
+    for (unsigned i = 0; i < SZ / 0x4000; i++) l3[i] = (BASE + (uint64_t)i * 0x4000) | 3 | (1u << 10) | (3u << 8) | ((i > 128 && i % 7 == 5) ? (1u << 7) : 0);
+}
+static void reset(A64 *c, uint64_t seed, int cap, int mm) {
+    memset(c->tlb_tag, 0, sizeof c->tlb_tag); memset(c->tlb_hd, 0, sizeof c->tlb_hd); memset(c->tlb_hw, 0, sizeof c->tlb_hw); c->if_valid = false;
+    if (mm) { c->mode = A64_MODE_SYSTEM; c->el = 1; c->daif = 0xf; c->sctlr_el1 |= 1; c->tcr_el1 = 25 | (2ull << 14) | (1ull << 23); c->ttbr0_el1 = BASE + TBL_OFF; } else { c->mode = A64_MODE_USER; c->sctlr_el1 &= ~1ull; }
     rs = seed ? seed : 1; for (int k = 0; k < 4; k++) rnd();
     c->fault = 0; c->halted = 0; c->idle = 0; c->err[0] = 0; c->steps = 0; c->excl_valid = 0;
     for (int r = 0; r < 31; r++) c->x[r] = rv();
@@ -138,6 +149,7 @@ int main(int argc, char **argv) {
     Eng e[2];   /* [0] native block cache, [1] interpreter */
     { struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = on_segv; sa.sa_flags = SA_SIGINFO; sigaction(SIGSEGV, &sa, 0); sigaction(SIGBUS, &sa, 0); sigaction(SIGILL, &sa, 0); g_seed = seed0; g_e = e; }
     for (int k = 0; k < 2; k++) { e[k].mem = calloc(1, SZ); e[k].c = calloc(1, sizeof(A64)); a64_init(e[k].c, e[k].mem, BASE, SZ); }
+    for (int k = 0; k < 2; k++) build_tables(e[k].mem);
     { uint64_t r = 88172645463325252ull; rs = r; uint8_t *p0 = e[0].mem + DATA_OFF; for (unsigned t = 0; t < DATA_LEN; t++) p0[t] = (uint8_t)rnd(); memcpy(e[1].mem + DATA_OFF, p0, DATA_LEN); }
     int first = 1, fails = 0; uint64_t insns = 0;
     for (long t = 0; t < ncases; t++) {
@@ -155,7 +167,7 @@ int main(int argc, char **argv) {
         const uint64_t pcs = BASE + off;
         for (int k = 0; k < 2; k++) {
             memcpy(e[k].mem + off, w, (n + 1) * 4);
-            A64 *c = e[k].c; reset(c, cseed, (int)((t / BATCH) & 1));
+            A64 *c = e[k].c; reset(c, cseed, (int)((t / BATCH) & 1), (int)(((t / BATCH) >> 1) & 1));
             /* registers that hold code addresses, for BR/BLR/RET */
             c->x[30] = pcs + 4 * (1 + rn32(n + 1)); if (rn32(3) == 0) c->x[rn32(30)] = pcs + 4 * rn32(n + 1);
             c->pc = pcs;

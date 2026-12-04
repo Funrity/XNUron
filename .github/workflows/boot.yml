@@ -121,7 +121,7 @@ jobs:
           [ -n "${{ inputs.hist_pc }}" ] && export XN_HIST_PC="${{ inputs.hist_pc }}"
           [ -n "${{ inputs.dumpfn }}" ] && export XN_DUMPFN="${{ inputs.dumpfn }}"
           if [ "${{ inputs.ab }}" = true ]; then
-            if [ "${{ inputs.abref }}" = nohle ]; then REFENV="XN_NOHLE=1"; elif [ "${{ inputs.abref }}" = calldiag ]; then REFENV="XN_CALLDIAG=1"; elif [ "${{ inputs.abref }}" = noic ]; then REFENV="XN_NOIC=1"; elif [ "${{ inputs.abref }}" = nosplit ]; then REFENV="XN_NOSPLIT=1"; elif [ "${{ inputs.abref }}" = scan ]; then REFENV="XN_JITSCAN=1"; elif [ "${{ inputs.abref }}" = thr4 ]; then REFENV="XN_JIT_THR=4"; elif [ "${{ inputs.abref }}" = thr8 ]; then REFENV="XN_JIT_THR=8"; else REFENV="XN_NOJIT=1 XN_NOHLE=1"; fi
+            if [ "${{ inputs.abref }}" = nohle ]; then REFENV="XN_NOHLE=1"; elif [ "${{ inputs.abref }}" = calldiag ]; then REFENV="XN_CALLDIAG=1"; elif [ "${{ inputs.abref }}" = noic ]; then REFENV="XN_NOIC=1"; elif [ "${{ inputs.abref }}" = nosplit ]; then REFENV="XN_NOSPLIT=1"; elif [ "${{ inputs.abref }}" = nofasttlb ]; then REFENV="XN_NOFASTTLB=1"; elif [ "${{ inputs.abref }}" = scan ]; then REFENV="XN_JITSCAN=1"; elif [ "${{ inputs.abref }}" = thr4 ]; then REFENV="XN_JIT_THR=4"; elif [ "${{ inputs.abref }}" = thr8 ]; then REFENV="XN_JIT_THR=8"; else REFENV="XN_NOJIT=1 XN_NOHLE=1"; fi
             env $REFENV ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" 2>&1 >/dev/null | grep -aE "^\[prof\] total|^\[hle\] |^\[exc\] sync exception #[0-7] |^\[cpu\]" | sed "s/^/[ab-nojit] /" > ab.txt || true
           fi
           if [ "${{ inputs.perf }}" = true ]; then

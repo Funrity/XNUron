@@ -161,6 +161,17 @@ static uint32_t a_fields(uint32_t w, int rd, int rn, int rm) {
 /* rax-style input: x0 = guest virtual (or physical) address; result x8 = host pointer. Clobbers x1-x10, x16, x17. */
 static void a_tlb(JA *x, unsigned n, int wr) {
     JAA *a = &x->a;
+    if (x->mmu && !x->nw && !x->c->nofast) {   /* 0.4.760 fast path: tag compare + one add (see jitx86.h) */
+        a_lsr(a, 1, 0, 12); a_ubfxw(a, 2, 1, 0, 8);
+        a_movz(a, 3, 0x8000, 3); a_orrr(a, 3, 3, 1);                                                          /* tag = (va>>12) | 1<<63 */
+        a_addoff(a, 4, (uint32_t)offsetof(A64, tlb_tag)); ae(a, 0xF8627885u);                               /* ldr x5,[x4,x2,lsl#3] */
+        a_cmpr(a, 3, 5); a_miss(x, 0, AC_NE, 0);
+        a_addoff(a, 4, wr ? (uint32_t)offsetof(A64, tlb_hw) : (uint32_t)offsetof(A64, tlb_hd)); ae(a, 0xF8627888u);   /* ldr x8,[x4,x2,lsl#3] */
+        a_cmpi(a, 8, 0); a_miss(x, 0, AC_EQ, 0);                                                              /* 0 = slow path */
+        if (n > 1) { a_ubfxw(a, 6, 0, 0, 12); a_cmpiw(a, 6, 0x1000 - n); a_miss(x, 0, AC_HI, 0); }          /* page crossing */
+        a_addr(a, 8, 8, 0);
+        return;
+    }
     if (x->mmu) {
         a_asr(a, 1, 0, 55); a_addi(a, 1, 1, 1); a_cmpi(a, 1, 1); a_miss(x, 0, AC_HI, 0);                       /* bits 63..55 must agree */
         a_lsr(a, 1, 0, 12); a_ubfxw(a, 2, 1, 0, 8);

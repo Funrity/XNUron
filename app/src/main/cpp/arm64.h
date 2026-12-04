@@ -76,7 +76,7 @@ typedef struct {
     uint64_t fpcr, fpsr;
     uint64_t vr[32][2];      /* SIMD&FP registers V0..V31 (little-endian 128 bit) */
     /* MMU (stage 1, EL1&0): software TLB at 4 KiB granularity, keyed by virtual page (bit 63 = valid) */
-    uint64_t tlb_tag[256], tlb_pa[256]; uint8_t tlb_ro[256], last_ro; uint64_t ro_faults;
+    uint64_t tlb_tag[256], tlb_pa[256], tlb_hd[256], tlb_hw[256]; /* 0.4.760 fast-path deltas for native code: host address = va + tlb_hd (loads) / tlb_hw (stores); 0 = take the slow path. Filled by xlate for plain RAM pages without watches (stores: also no compiled code, not read-only) */ uint8_t tlb_ro[256], last_ro; uint64_t ro_faults;
     uint64_t pf_hit, pf_miss, pf_flush, pf_ifhit;   /* 0.4.687 profile counters: TLB hits / misses (= page-table walks) / flushes / fetches served by the last-page cache */
     bool if_valid; uint64_t if_pg, if_pa; uint8_t *if_host; uint8_t wb[4096]; bool mw_any;   /* hook-pc bloom */   /* 0.4.688: host pointer of the last fetched 4K page (cleared by tlb_flush) */        /* last instruction-fetch page */
     uint64_t pac_key[10];    /* PAC key registers (stored, but signatures are not computed: see exec) */
@@ -143,6 +143,7 @@ typedef struct {
     uint64_t bh_lo, bh_hi; unsigned bh_n; struct { uint64_t steps, pc, lr, lr2, off, val; uint8_t sz, wr; } bh[64];   /* diagnostic: history of accesses to a physical block */
     uint64_t watch_lo, watch_hi; unsigned watch_n; struct { uint64_t pc, addr, val; uint8_t wr, sz; } watch[24];   /* diagnostic: accesses to a physical range (boot_args) */
     /* 0.4.79 diagnostic: strings passed (x1/x2) to calls that look like DeviceTree property names but are not in the DeviceTree */
+    int nofast;    /* 0.4.760: XN_NOFASTTLB=1 keeps the old (long) native soft-TLB sequence (A/B) */
     int jitfast;   /* 0.4.759: a block whose page generation/write counter is unchanged is not re-compared word by word (set by the machine; the fuzzers write guest memory behind the cache's back and keep the full scan) */
     int nosplit;   /* 0.4.759: XN_NOSPLIT=1: every TLB flush bumps both link versions (A/B) */
     int noic;      /* 0.4.759: XN_NOIC=1 leaves the inline cache empty (A/B) */

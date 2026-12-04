@@ -207,6 +207,14 @@ __attribute__((noinline)) static int walk(A64 *c, uint64_t va, uint64_t *pa, boo
     return 0x04;
 }
 
+/* a page now holds compiled blocks: no native store may take the fast path into it (0.4.760) */
+static void tlb_hw_drop(A64 *c, const uint8_t *page) {
+    for (unsigned i = 0; i < 256; i++) {
+        if (!c->tlb_hw[i] || !(c->tlb_tag[i] >> 63)) continue;
+        const uint64_t vp = (c->tlb_tag[i] & ((1ull << 52) - 1)) << 12;
+        if ((uint8_t *)(uintptr_t)(c->tlb_hw[i] + vp) == page) c->tlb_hw[i] = 0;
+    }
+}
 /* -1 = translated, otherwise the fault status code */
 static int xlate(A64 *c, uint64_t va, uint64_t *pa) {
     uint64_t tcr = c->tcr_el1;
@@ -220,6 +228,12 @@ static int xlate(A64 *c, uint64_t va, uint64_t *pa) {
     if (f >= 0) return f;
     c->last_ro = ro; c->tlb_ro[slot] = ro;
     c->tlb_tag[slot] = tag; c->tlb_pa[slot] = out & ~0xFFFull;
+    c->tlb_hd[slot] = c->tlb_hw[slot] = 0;
+    { const uint64_t pg = out & ~0xFFFull;   /* 0.4.760: native fast path = one tag compare and one add */
+      if (!c->mw_any && c->size >= 0x1000 && pg >= c->base && pg - c->base <= c->size - 0x1000) {
+          const uint64_t hd = (uint64_t)(uintptr_t)(c->mem + (pg - c->base)) - (v & ~0xFFFull);
+          if (hd) { c->tlb_hd[slot] = hd; if (!((ro & 1) && !((va >> 55) & 1)) && !(c->jit_cp && c->jit_cp[(pg - c->base) >> 12])) c->tlb_hw[slot] = hd; }
+      } }
     *pa = out; return -1;
 }
 
@@ -2153,7 +2167,7 @@ static int jit_try(A64 *c, uint64_t limit) {
     int valid = b->pc == pc && b->host == page && b->w0 == pw[off >> 2];
     if (valid && b->n > 1) { for (unsigned q = 1; q < b->n; q++) if (b->w[q] != pw[b->po[q] >> 2]) { valid = 0; break; } }
     if (valid && (b->gen != c->jit_gen || b->pv != *b->cpp)) {   /* the page was written or an IC happened, but the words are unchanged: keep the block */
-        uint16_t *cpp = &j->cp[(size_t)(page - c->mem) >> 12]; if (!*cpp) *cpp = 1;
+        uint16_t *cpp = &j->cp[(size_t)(page - c->mem) >> 12]; if (!*cpp) { *cpp = 1; tlb_hw_drop(c, page); }
         b->gen = c->jit_gen; b->cpp = cpp; b->pv = *cpp; j->flushes++;
     }
     if (!valid) {
@@ -2182,7 +2196,7 @@ static int jit_try(A64 *c, uint64_t limit) {
             if (coff >= 4096) break;
         }
         b->pc = pc; b->host = page; b->n = n; b->w0 = pw[off >> 2]; b->gen = c->jit_gen;
-        { uint16_t *cpp = &j->cp[(size_t)(page - c->mem) >> 12]; if (!*cpp) *cpp = 1; b->cpp = cpp; b->pv = *cpp; }
+        { uint16_t *cpp = &j->cp[(size_t)(page - c->mem) >> 12]; if (!*cpp) { *cpp = 1; tlb_hw_drop(c, page); } b->cpp = cpp; b->pv = *cpp; }
         b->nx[0] = b->nx[1] = NULL; b->nl = 0; b->fpc = np; b->tp[0] = b->tp[1] = 0;
         if (n) {
             j->built++;
@@ -2265,7 +2279,9 @@ static int jit_try(A64 *c, uint64_t limit) {
 static void wb_rebuild(A64 *c) {
     uint64_t l[] = { c->e6_pc ? 0xfffffff007ed1ca8ull : 0, c->nh_pc, c->nh_pc2, c->nh_pc3, c->cap_pc, c->hk_pc, c->wp_pc, c->wp_pc ? 0xfffffff0082e94dcull : 0, c->wp_pc ? 0xfffffff008075e48ull : 0, c->wp_pc ? 0xfffffff0082e9becull : 0,
         c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->pp_pc, c->tr_pc, c->snap_pc, c->hist_pc, c->ctr_pc, c->hle_pc };
+    const int mw0 = c->mw_any;
     c->mw_any = (c->bh_hi && c->bh_n < 64) || (c->watch_hi && c->watch_n < 24) || (c->sw_hi && c->sw_n < 16) || (c->swb[0].hi && c->swb[0].n < 8) || (c->swb[1].hi && c->swb[1].n < 8);   /* 0.4.690: memory-watch recorders only while one can still record */
+    if (mw0 != c->mw_any) { memset(c->tlb_tag, 0, sizeof c->tlb_tag); memset(c->tlb_hd, 0, sizeof c->tlb_hd); memset(c->tlb_hw, 0, sizeof c->tlb_hw); c->if_valid = false; }   /* watches switched on/off: refill the fast-path deltas */
     memset(c->wb, 0, sizeof c->wb);
     for (unsigned k = 0; k < sizeof l / sizeof l[0]; k++) if (l[k]) c->wb[(l[k] >> 2) & 4095] = 1;
     { JitSt *j = c->jit; if (j && j->tab && memcmp(j->wbsave, c->wb, sizeof c->wb)) { memcpy(j->wbsave, c->wb, sizeof c->wb); memset(j->tab, 0, ((size_t)1 << JB_BITS) * sizeof(JBlk)); memset(c->icb, 0, sizeof c->icb); c->jit_ver++; c->jit_verh++; } }   /* hook set changed: blocks may contain a hook pc */

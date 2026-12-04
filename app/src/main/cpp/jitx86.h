@@ -133,6 +133,17 @@ static void x_cond(JX *x, int cc) {
  * Clobbers rcx rdx r9 r10. Mirrors jmem() (soft-TLB hit, RAM, no page crossing, RO page for stores, watch ranges, code page) */
 static void x_tlb(JX *x, unsigned n, int wr) {
     JXA *a = &x->a;
+    if (x->mmu && !x->nw && !x->c->nofast) {   /* 0.4.760 fast path: tag compare + one add (the deltas are filled by xlate for plain RAM pages; a compiled code page, a read-only page or a watch leaves them 0) */
+        x_mov_rr(a, 1, RDX, RAX); x_sh_ri(a, 1, 5, RDX, 12);
+        x_mov_rr(a, 0, RCX, RDX); x_alu_ri(a, 0, 4, RCX, 255);
+        x_bt_i(a, 1, 5, RDX, 63);                                                                   /* bts rdx,63: tag = (va>>12) | 1<<63 (equal tags imply a canonical, untagged address) */
+        op_m(a, 0, 1, 0, 0x3B, RDX, RBX, RCX, 3, (int32_t)offsetof(A64, tlb_tag)); x_miss(x, CC_NE);   /* cmp rdx,[tag+rcx*8] */
+        op_m(a, 0, 1, 0, 0x8B, R8, RBX, RCX, 3, wr ? (int32_t)offsetof(A64, tlb_hw) : (int32_t)offsetof(A64, tlb_hd));   /* mov r8,[delta+rcx*8] */
+        x_alu_rr(a, 1, 0x85, R8, R8); x_miss(x, CC_E);                                              /* test r8,r8: 0 = slow path */
+        if (n > 1) { x_mov_rr(a, 0, R10, RAX); x_alu_ri(a, 0, 4, R10, 0xFFF); x_alu_ri(a, 0, 7, R10, (int32_t)(0x1000 - n)); x_miss(x, CC_A); }   /* page crossing */
+        x_alu_rr(a, 1, 0x01, R8, RAX);                                                              /* add r8,rax */
+        return;
+    }
     if (x->mmu) {
         x_mov_rr(a, 1, RDX, RAX); x_sh_ri(a, 1, 7, RDX, 55); x_alu_ri(a, 1, 0, RDX, 1); x_alu_ri(a, 1, 7, RDX, 1); x_miss(x, CC_A);   /* top byte not the sign extension of bit 55 (TBI tag or non-canonical): interpreter */
         x_mov_rr(a, 1, RDX, RAX); x_sh_ri(a, 1, 5, RDX, 12);
