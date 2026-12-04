@@ -69,6 +69,7 @@ static inline int x_here(JXA *a) { return (int)(a->p - a->base); }
 #define OFF_C ((int32_t)offsetof(A64, c))
 #define OFF_V ((int32_t)offsetof(A64, v))
 #define OFF_VER ((int32_t)offsetof(A64, jit_ver))
+#define OFF_VERH ((int32_t)offsetof(A64, jit_verh))
 #define OFF_LIM ((int32_t)offsetof(A64, jit_lim))
 #define OFF_DN ((int32_t)offsetof(A64, jit_dn))
 #define OFF_CUR ((int32_t)offsetof(A64, jit_cur))
@@ -180,7 +181,7 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
     xb(a, 0x53); x_mov_rr(a, 1, RBX, RDI);   /* push rbx; mov rbx,rdi */
     x->body = x_here(a);
     /* body = where direct links land: the checks the chain loop makes between blocks, done here. A failed check leaves with pc already = this block's pc. */
-    x_mov_ri(a, RAX, (uint64_t)(uintptr_t)x->vc); x_mov_rm(a, 1, RAX, RAX, 0); op_m(a, 0, 1, 0, 0x3B, RAX, RBX, -1, 0, OFF_VER);   /* cmp rax,[rbx+jit_ver] */
+    x_mov_ri(a, RAX, (uint64_t)(uintptr_t)x->vc); x_mov_rm(a, 1, RAX, RAX, 0); op_m(a, 0, 1, 0, 0x3B, RAX, RBX, -1, 0, (b->pc >> 63) ? OFF_VERH : OFF_VER);   /* cmp rax,[rbx+jit_ver / jit_verh by the half of the block's pc] */
     x->ex[x->nex++] = x_jcc32(a, CC_NE);
     x_mov_rm(a, 1, RAX, RBX, OFF_STEPS); x_alu_ri(a, 1, 0, RAX, (int32_t)n); op_m(a, 0, 1, 0, 0x3B, RAX, RBX, -1, 0, OFF_LIM);          /* steps + n <= jit_lim */
     x->ex[x->nex++] = x_jcc32(a, CC_A);
