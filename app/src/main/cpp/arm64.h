@@ -143,6 +143,7 @@ typedef struct {
     uint64_t bh_lo, bh_hi; unsigned bh_n; struct { uint64_t steps, pc, lr, lr2, off, val; uint8_t sz, wr; } bh[64];   /* diagnostic: history of accesses to a physical block */
     uint64_t watch_lo, watch_hi; unsigned watch_n; struct { uint64_t pc, addr, val; uint8_t wr, sz; } watch[24];   /* diagnostic: accesses to a physical range (boot_args) */
     /* 0.4.79 diagnostic: strings passed (x1/x2) to calls that look like DeviceTree property names but are not in the DeviceTree */
+    int jitfast;   /* 0.4.759: a block whose page generation/write counter is unchanged is not re-compared word by word (set by the machine; the fuzzers write guest memory behind the cache's back and keep the full scan) */
     int nosplit;   /* 0.4.759: XN_NOSPLIT=1: every TLB flush bumps both link versions (A/B) */
     int noic;      /* 0.4.759: XN_NOIC=1 leaves the inline cache empty (A/B) */
     int callnat;   /* 0.4.758: calls (BL/BLR/BLRAA) may be compiled although the call diagnostics (DT-name probe, first-call list, exception ring) are on: those then see only interpreted calls */

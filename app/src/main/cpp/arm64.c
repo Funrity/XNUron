@@ -1256,7 +1256,7 @@ static int exec(A64 *c, uint32_t i, uint64_t *next) {
  *  - every page it touches is plain RAM, mapped, and (for stores) writable, and the framebuffer rows do not overlap what is read,
  *  - no timer interrupt would fire inside the replaced instructions (the same rule the block cache uses).
  * Anything else declines and the instructions are interpreted as before. */
-volatile int a64_phase; unsigned a64_jit_wraps; uint32_t *a64_ihist; uint32_t a64_iw[4096], a64_iwex[4096]; uint32_t a64_iw0[4096], a64_iw0ex[4096]; uint64_t a64_xt[12], a64_iel[2], a64_jr[2][12], a64_e0pg[4096][2];   /* 0.4.758 XN_ISAMPLE: steps by EL, jit_try decline reasons by EL, EL0 pages */ /* 0.4.754 XN_PHASE sampler: 0 outside a64_run, 1 block dispatch, 2 native code, 3 interpreter, 4 compile, 5 HLE */
+volatile int a64_phase; unsigned a64_jit_wraps; uint32_t *a64_ihist; uint32_t a64_iw[4096], a64_iwex[4096]; uint32_t a64_iw0[4096], a64_iw0ex[4096]; uint64_t a64_xt[16], a64_iel[2], a64_jr[2][12], a64_e0pg[4096][2];   /* 0.4.758 XN_ISAMPLE: steps by EL, jit_try decline reasons by EL, EL0 pages */ /* 0.4.754 XN_PHASE sampler: 0 outside a64_run, 1 block dispatch, 2 native code, 3 interpreter, 4 compile, 5 HLE */
 #define HLE_WORDS 635u
 #define HLE_HASH 0x1dd27b9e71c22ae3ull
 static int hle_rd32(A64 *c, uint64_t va, uint32_t *w) {
@@ -1438,7 +1438,7 @@ __attribute__((noinline)) static void step_hooks_b(A64 *c, uint64_t pc, uint32_t
 }
 
 #define A64_IHIST (1u << 20)
-extern uint32_t *a64_ihist, a64_iw[4096], a64_iwex[4096]; extern uint32_t a64_iw0[4096], a64_iw0ex[4096]; extern uint64_t a64_xt[12], a64_iel[2], a64_jr[2][12], a64_e0pg[4096][2];
+extern uint32_t *a64_ihist, a64_iw[4096], a64_iwex[4096]; extern uint32_t a64_iw0[4096], a64_iw0ex[4096]; extern uint64_t a64_xt[16], a64_iel[2], a64_jr[2][12], a64_e0pg[4096][2];
 static int step(A64 *c) {
     if (c->mode == A64_MODE_SYSTEM && (c->el == 0 || !(c->daif & 2)) && a64_irq_asserted(c)) {
         take_exc(c, 1, 0, c->pc);
@@ -2126,6 +2126,10 @@ static int jit_link(JitSt *j, JBlk *b, int sl, JBlk *nb) {
     int32_t r32 = (int32_t)rel; memcpy(at, &r32, 4); b->lkto[sl] = nb->body; return 1;
 }
 #endif
+static int a64_nn(JitSt *j, uint64_t tgt) {   /* XN_ISAMPLE: why is there no linked successor: 4 = block present (link never learned), 11 = slot taken by another pc (evicted), 12 = slot empty (never built / cold) */
+    const JBlk *sb = &j->tab[((uint32_t)(tgt >> 2) * 0x9E3779B1u) >> (32 - JB_BITS)];
+    return (sb->n && sb->pc == tgt) ? 4 : sb->n ? 11 : 12;
+}
 #define JR(r) do { if (__builtin_expect(a64_ihist != NULL, 0)) a64_jr[c->el ? 1 : 0][r]++; } while (0)
 static int jit_try(A64 *c, uint64_t limit) {
     JitSt *j = c->jit ? c->jit : jit_get(c);
@@ -2147,7 +2151,7 @@ static int jit_try(A64 *c, uint64_t limit) {
     unsigned off = (unsigned)(pc & 0xfff);
     JBlk *b = &j->tab[((uint32_t)(pc >> 2) * 0x9E3779B1u) >> (32 - JB_BITS)];
     int valid = b->pc == pc && b->host == page && b->w0 == pw[off >> 2];
-    if (valid && b->n > 1) { for (unsigned q = 1; q < b->n; q++) if (b->w[q] != pw[b->po[q] >> 2]) { valid = 0; break; } }
+    if (valid && b->n > 1 && (!c->jitfast || b->gen != c->jit_gen || b->pv != *b->cpp)) { for (unsigned q = 1; q < b->n; q++) if (b->w[q] != pw[b->po[q] >> 2]) { valid = 0; break; } }
     if (valid && (b->gen != c->jit_gen || b->pv != *b->cpp)) {   /* the page was written or an IC happened, but the words are unchanged: keep the block */
         uint16_t *cpp = &j->cp[(size_t)(page - c->mem) >> 12]; if (!*cpp) *cpp = 1;
         b->gen = c->jit_gen; b->cpp = cpp; b->pv = *cpp; j->flushes++;
@@ -2245,7 +2249,7 @@ static int jit_try(A64 *c, uint64_t limit) {
 #endif
         uint64_t tgt = c->pc;
         int sl = ((b->nl & 1) && tgt == b->tp[0]) ? 0 : (((b->nl & 2) && tgt == b->tp[1]) ? 1 : -1);
-        if (__builtin_expect(a64_ihist != NULL && b->n, 0)) { const JOp *xo = &b->op[b->n - 1]; if (sl < 0) { if (xo->k == K_BR) { a64_xt[xo->a1 > 2 ? 2 : xo->a1]++; if (c->icb[((tgt >> 2) & 1023) * 2] == tgt && c->icb[((tgt >> 2) & 1023) * 2 + 1]) a64_xt[10]++; } else a64_xt[3]++; } else { JBlk *q = b->nx[sl]; a64_xt[!q || !q->n ? 4 : b->nv[sl] != *jit_vp(c, tgt) ? 5 : (q->pc != tgt || q->gen != c->jit_gen || q->pv != *q->cpp) ? 6 : q->n > budget ? 7 : 8]++; } }
+        if (__builtin_expect(a64_ihist != NULL && b->n, 0)) { const JOp *xo = &b->op[b->n - 1]; if (sl < 0) { if (xo->k == K_BR) { a64_xt[xo->a1 > 2 ? 2 : xo->a1]++; if (c->icb[((tgt >> 2) & 1023) * 2] == tgt && c->icb[((tgt >> 2) & 1023) * 2 + 1]) a64_xt[10]++; } else a64_xt[3]++; } else { JBlk *q = b->nx[sl]; a64_xt[!q ? (a64_nn(j, tgt)) : !q->n ? 4 : b->nv[sl] != *jit_vp(c, tgt) ? 5 : (q->pc != tgt || q->gen != c->jit_gen || q->pv != *q->cpp) ? 6 : q->n > budget ? 7 : 8]++; } }
         if (sl < 0) return 1;
         JBlk *nb = b->nx[sl];
         if (nb && nb->n && b->nv[sl] == *jit_vp(c, tgt) && nb->pc == tgt && nb->gen == c->jit_gen && nb->pv == *nb->cpp && nb->n <= budget) {
