@@ -17,7 +17,7 @@
 extern volatile int a64_phase;
 static volatile unsigned long phase_n[6];
 extern unsigned a64_jit_wraps;
-extern uint32_t *a64_ihist, a64_iw[4096], a64_iwex[4096]; extern uint64_t a64_iel[2], a64_jr[2][12], a64_e0pg[4096][2];
+extern uint32_t *a64_ihist, a64_iw[4096], a64_iwex[4096]; extern uint32_t a64_iw0[4096], a64_iw0ex[4096]; extern uint64_t a64_iel[2], a64_jr[2][12], a64_e0pg[4096][2];
 static void phase_tick(int sg) { (void)sg; int p = a64_phase; if (p < 0 || p > 5) p = 0; phase_n[p]++; }
 static void phase_report(void) { static const char *nm[6] = { "outside-run", "dispatch", "native", "interp", "compile", "hle" }; unsigned long t = 0; for (int k = 0; k < 6; k++) t += phase_n[k]; if (!t) return;
     fprintf(stderr, "[phase] ms=%lu", t); for (int k = 0; k < 6; k++) fprintf(stderr, " %s=%.1f%%", nm[k], 100.0 * (double)phase_n[k] / (double)t); fprintf(stderr, "\n"); }
@@ -77,6 +77,7 @@ int main(int argc, char **argv) {
     if (a64_ihist) { fprintf(stderr, "[isample-el] EL0=%llu EL1+=%llu steps interpreted\n", (unsigned long long)a64_iel[0], (unsigned long long)a64_iel[1]);
         for (int e = 0; e < 2; e++) fprintf(stderr, "[isample-why] el%d decline: off/trace=%llu no-ifetch=%llu cold(thr)=%llu empty-block=%llu irq=%llu budget=%llu\n", e, (unsigned long long)a64_jr[e][0], (unsigned long long)a64_jr[e][1], (unsigned long long)a64_jr[e][2], (unsigned long long)a64_jr[e][3], (unsigned long long)a64_jr[e][4], (unsigned long long)a64_jr[e][5]);
         for (int r = 0; r < 12; r++) { unsigned bi = 0; for (unsigned k = 1; k < 4096; k++) if (a64_e0pg[k][1] > a64_e0pg[bi][1]) bi = k; if (!a64_e0pg[bi][1]) break; fprintf(stderr, "[isample-el0pg] %llu steps page %llx000\n", (unsigned long long)a64_e0pg[bi][1], (unsigned long long)a64_e0pg[bi][0]); a64_e0pg[bi][1] = 0; } }
+    if (a64_ihist) { for (int r = 0; r < 16; r++) { unsigned bi = 0; for (unsigned k = 1; k < 4096; k++) if (a64_iw0[k] > a64_iw0[bi]) bi = k; if (!a64_iw0[bi]) break; fprintf(stderr, "[isample-el0op] %llu steps word>>20=%03x e.g. %08x\n", (unsigned long long)a64_iw0[bi], bi, a64_iw0ex[bi]); a64_iw0[bi] = 0; } }
     if (a64_ihist) { uint64_t tot = 0; for (unsigned k = 0; k < (1u << 20); k++) tot += a64_ihist[k]; fprintf(stderr, "[isample] %llu interpreted steps; top 64-byte kernel buckets:\n", (unsigned long long)tot);
         for (int r = 0; r < 30; r++) { unsigned bi = 0; for (unsigned k = 1; k < (1u << 20); k++) if (a64_ihist[k] > a64_ihist[bi]) bi = k; if (!a64_ihist[bi]) break;
             fprintf(stderr, "[isample] %5.2f%% %llx\n", 100.0 * a64_ihist[bi] / (double)tot, (unsigned long long)(0xfffffff007004000ull + ((uint64_t)bi << 6)) & 0xfffffffffull); a64_ihist[bi] = 0; }

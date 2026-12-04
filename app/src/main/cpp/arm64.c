@@ -1251,7 +1251,7 @@ static int exec(A64 *c, uint32_t i, uint64_t *next) {
  *  - every page it touches is plain RAM, mapped, and (for stores) writable, and the framebuffer rows do not overlap what is read,
  *  - no timer interrupt would fire inside the replaced instructions (the same rule the block cache uses).
  * Anything else declines and the instructions are interpreted as before. */
-volatile int a64_phase; unsigned a64_jit_wraps; uint32_t *a64_ihist; uint32_t a64_iw[4096], a64_iwex[4096]; uint64_t a64_iel[2], a64_jr[2][12], a64_e0pg[4096][2];   /* 0.4.758 XN_ISAMPLE: steps by EL, jit_try decline reasons by EL, EL0 pages */ /* 0.4.754 XN_PHASE sampler: 0 outside a64_run, 1 block dispatch, 2 native code, 3 interpreter, 4 compile, 5 HLE */
+volatile int a64_phase; unsigned a64_jit_wraps; uint32_t *a64_ihist; uint32_t a64_iw[4096], a64_iwex[4096]; uint32_t a64_iw0[4096], a64_iw0ex[4096]; uint64_t a64_iel[2], a64_jr[2][12], a64_e0pg[4096][2];   /* 0.4.758 XN_ISAMPLE: steps by EL, jit_try decline reasons by EL, EL0 pages */ /* 0.4.754 XN_PHASE sampler: 0 outside a64_run, 1 block dispatch, 2 native code, 3 interpreter, 4 compile, 5 HLE */
 #define HLE_WORDS 635u
 #define HLE_HASH 0x1dd27b9e71c22ae3ull
 static int hle_rd32(A64 *c, uint64_t va, uint32_t *w) {
@@ -1433,7 +1433,7 @@ __attribute__((noinline)) static void step_hooks_b(A64 *c, uint64_t pc, uint32_t
 }
 
 #define A64_IHIST (1u << 20)
-extern uint32_t *a64_ihist, a64_iw[4096], a64_iwex[4096]; extern uint64_t a64_iel[2], a64_jr[2][12], a64_e0pg[4096][2];
+extern uint32_t *a64_ihist, a64_iw[4096], a64_iwex[4096]; extern uint32_t a64_iw0[4096], a64_iw0ex[4096]; extern uint64_t a64_iel[2], a64_jr[2][12], a64_e0pg[4096][2];
 static int step(A64 *c) {
     if (c->mode == A64_MODE_SYSTEM && (c->el == 0 || !(c->daif & 2)) && a64_irq_asserted(c)) {
         take_exc(c, 1, 0, c->pc);
@@ -1477,7 +1477,7 @@ static int step(A64 *c) {
         return 0;
     }
     uint32_t i; memcpy(&i, p, 4);
-    if (__builtin_expect(a64_ihist != NULL, 0)) { a64_iw[(i >> 20) & 4095]++; a64_iwex[(i >> 20) & 4095] = i; }
+    if (__builtin_expect(a64_ihist != NULL, 0)) { a64_iw[(i >> 20) & 4095]++; a64_iwex[(i >> 20) & 4095] = i; if (!c->el) { a64_iw0[(i >> 20) & 4095]++; a64_iw0ex[(i >> 20) & 4095] = i; } }
     c->pc_hist[c->pc_hist_i++ % A64_PC_HIST] = pc;
     if (__builtin_expect(c->wb[(pc >> 2) & 4095] | (c->e6_arm & !c->e6_n) | (c->ct_arm_pc != 0), 0)) { if (step_hooks_a(c, pc, i)) return 0; }
     if (c->cov) {
