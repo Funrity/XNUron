@@ -45,6 +45,9 @@ on:
       isample:
         description: "XN_ISAMPLE: histogram (64-byte kernel buckets) of the steps that ran in the interpreter"
         default: "false"
+      thr:
+        description: "XN_JIT_THR: executions before a block is compiled (default 24)"
+        default: ""
       nohle:
         description: "XN_NOHLE=1: kernel function replacements off (A/B)"
         default: "false"
@@ -106,6 +109,7 @@ jobs:
           [ "${{ inputs.nojit }}" = true ] && export XN_NOJIT=1
           [ "${{ inputs.nohle }}" = true ] && export XN_NOHLE=1
           [ "${{ inputs.phase }}" = true ] && export XN_PHASE=1
+          [ -n "${{ inputs.thr }}" ] && export XN_JIT_THR="${{ inputs.thr }}"
           [ "${{ inputs.isample }}" = true ] && export XN_ISAMPLE=1
           [ -n "${{ inputs.capk }}" ] && export XN_JIT_CAPK="${{ inputs.capk }}"
           [ "${{ inputs.nofb }}" = true ] && export XN_NOFB=1
