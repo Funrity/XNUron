@@ -1567,7 +1567,7 @@ void a64_jit_free(A64 *c) { JitSt *j = c->jit; if (j) {
         if (j->cbuf) munmap(j->cbuf, j->ccap);
         if (j->cwbuf) munmap(j->cwbuf, j->ccap);
 #endif
-        free(j->tab); free(j->cnt); free(j->cp); free(j->vpool); free(j); c->jit = NULL; c->jit_cp = NULL; } }
+        free(j->tab); free(j->cnt); free(j->cp); free(j->vpool); free(j); c->jit = NULL; c->jit_cp = NULL; memset(c->icb, 0, sizeof c->icb); } }
 static uint64_t jn_hist[2048]; static int jn_hist_on = -1; static uint32_t *jn_h2;   /* per-pattern histogram: w with Rd/Rn cleared */
 /* crash diagnostics (SIGSEGV handler in boot_cli): where is the faulting rip relative to the JIT buffer, and which block was running */
 void a64_jit_crashinfo(const A64 *c, uint64_t rip, uint64_t addr) {
@@ -1602,6 +1602,7 @@ static JitSt *jit_get(A64 *c) {
     if (j) return j;
     j = calloc(1, sizeof *j);
     if (!j) return NULL;
+    memset(c->icb, 0, sizeof c->icb);   /* a new block cache starts with an empty inline cache */
     const char *t = getenv("XN_JIT_THR");
     j->thr = t ? (unsigned)strtoul(t, 0, 10) : 24; if (!j->thr) j->thr = 1;
     j->off = getenv("XN_NOJIT") != NULL;
@@ -2020,7 +2021,7 @@ static void jit_compile(A64 *c, JitSt *j, JBlk *b, uint64_t ws) {
     if (b->vc) *b->vc = 0;   /* a link into the old code of this slot must never validate again */
     b->vc = NULL; b->body = NULL; b->lkp[0] = b->lkp[1] = NULL; b->lkto[0] = b->lkto[1] = NULL;
     if (j->nonat || !j->cbuf) return;
-    if (j->cpos + 65536 > j->ccap || j->vn + 1 > j->vcap) { j->cpos = 0; j->cgen++; a64_jit_wraps++; j->vn = 0; memset(j->vpool, 0, j->vcap * sizeof(uint64_t)); b->cg = j->cgen; }   /* buffer full: every block's code is stale, recompiled lazily on its next run */
+    if (j->cpos + 65536 > j->ccap || j->vn + 1 > j->vcap) { j->cpos = 0; j->cgen++; a64_jit_wraps++; memset(c->icb, 0, sizeof c->icb); j->vn = 0; memset(j->vpool, 0, j->vcap * sizeof(uint64_t)); b->cg = j->cgen; }   /* buffer full: every block's code is stale, recompiled lazily on its next run */
     if (!jx_buf) { jx_buf = calloc(1, sizeof *jx_buf); if (!jx_buf) { j->nonat = 1; return; } }
     JX *x = jx_buf;
     x->a.base = x->a.p = j->cbuf + j->cpos; x->a.end = j->cbuf + j->ccap; x->a.err = 0;
@@ -2055,7 +2056,7 @@ static void jit_compile(A64 *c, JitSt *j, JBlk *b, uint64_t ws) {
     if (j->nonat || !j->cbuf) return;
     if (b->vc) *b->vc = 0;   /* a link into the old code of this slot must never validate again */
     b->vc = NULL; b->body = NULL; b->lkp[0] = b->lkp[1] = NULL; b->lkto[0] = b->lkto[1] = NULL;
-    if (j->cpos + 65536 > j->ccap || j->vn + 1 > j->vcap) { j->cpos = 0; j->cgen++; a64_jit_wraps++; j->vn = 0; memset(j->vpool, 0, j->vcap * sizeof(uint64_t)); b->cg = j->cgen; }
+    if (j->cpos + 65536 > j->ccap || j->vn + 1 > j->vcap) { j->cpos = 0; j->cgen++; a64_jit_wraps++; memset(c->icb, 0, sizeof c->icb); j->vn = 0; memset(j->vpool, 0, j->vcap * sizeof(uint64_t)); b->cg = j->cgen; }
     if (!ja_buf) { ja_buf = calloc(1, sizeof *ja_buf); if (!ja_buf) { j->nonat = 1; return; } }
     JA *x = ja_buf;
     uint8_t *wb = (j->cmode == 2 ? j->cwbuf : j->cbuf) + j->cpos;   /* where we write; the executable address is cbuf + cpos */
@@ -2216,7 +2217,8 @@ static int jit_try(A64 *c, uint64_t limit) {
 #ifdef JIT_NATIVE
         if (b->cg != j->cgen && b->n) { a64_phase = 4; jit_compile(c, j, b, ws0); a64_phase = 1; }
         if (b->fn && b->mmu == mm0 && b->wsig == ws0 && !c->vw_val) {
-            c->jit_g0 = c->jit_smc; c->jit_cur = b; if (b->vc) *b->vc = c->jit_ver; c->jit_lim = c->steps + budget;
+            c->jit_g0 = c->jit_smc; c->jit_cur = b; if (b->vc) *b->vc = c->jit_ver;
+            if (b->body && b->cg == j->cgen && !c->noic) { uint64_t *e = &c->icb[((b->pc >> 2) & 1023) * 2]; e[0] = b->pc; e[1] = (uint64_t)(uintptr_t)b->body; } c->jit_lim = c->steps + budget;
             const uint64_t s0 = c->steps;
             a64_phase = 2; r = b->fn(c); a64_phase = 1;
             j->nruns += c->jit_dn; c->jit_dn = 0; j->ops += c->steps - s0;
@@ -2255,7 +2257,7 @@ static void wb_rebuild(A64 *c) {
     c->mw_any = (c->bh_hi && c->bh_n < 64) || (c->watch_hi && c->watch_n < 24) || (c->sw_hi && c->sw_n < 16) || (c->swb[0].hi && c->swb[0].n < 8) || (c->swb[1].hi && c->swb[1].n < 8);   /* 0.4.690: memory-watch recorders only while one can still record */
     memset(c->wb, 0, sizeof c->wb);
     for (unsigned k = 0; k < sizeof l / sizeof l[0]; k++) if (l[k]) c->wb[(l[k] >> 2) & 4095] = 1;
-    { JitSt *j = c->jit; if (j && j->tab && memcmp(j->wbsave, c->wb, sizeof c->wb)) { memcpy(j->wbsave, c->wb, sizeof c->wb); memset(j->tab, 0, ((size_t)1 << JB_BITS) * sizeof(JBlk)); } }   /* hook set changed: blocks may contain a hook pc */
+    { JitSt *j = c->jit; if (j && j->tab && memcmp(j->wbsave, c->wb, sizeof c->wb)) { memcpy(j->wbsave, c->wb, sizeof c->wb); memset(j->tab, 0, ((size_t)1 << JB_BITS) * sizeof(JBlk)); memset(c->icb, 0, sizeof c->icb); c->jit_ver++; } }   /* hook set changed: blocks may contain a hook pc */
 }
 
 int a64_run(A64 *c, uint64_t max_steps) {

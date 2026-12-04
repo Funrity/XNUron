@@ -343,7 +343,12 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
                 op_m(a, 0, 0, 0, 0x83, 0, RBX, -1, 0, (int32_t)offsetof(A64, ret_i)); xb(a, 1);
             }
             if (o->a1 == 1) { x_mov_ri(a, RCX, x->cur_ppc + 4); x_mov_mr(a, 1, RBX, OFF_X(30), RCX); }
-            x_mov_mr(a, 1, RBX, OFF_PC, RAX); x_flush_steps(x, 1); x_ret(x, 0); return a->err ? -1 : 0;
+            x_mov_mr(a, 1, RBX, OFF_PC, RAX); x_flush_steps(x, 1);
+            /* 0.4.759 inline cache: a hit lands in the successor's body (it checks the version and the step budget, like a direct link); a miss leaves to the dispatcher */
+            x_mov_rr(a, 1, RCX, RAX); x_sh_ri(a, 1, 5, RCX, 2); x_alu_ri(a, 0, 4, RCX, 1023); x_sh_ri(a, 1, 4, RCX, 4);
+            op_m(a, 0, 1, 0, 0x3B, RAX, RBX, RCX, 0, (int32_t)offsetof(A64, icb));
+            { int jm = x_jcc8(a, CC_NE); op_m(a, 0, 1, 0, 0x8B, RCX, RBX, RCX, 0, (int32_t)offsetof(A64, icb) + 8); x_alu_rr(a, 1, 0x85, RCX, RCX); int jz = x_jcc8(a, CC_E); op_r(a, 0, 0, 0xFF, 4, RCX); x_patch8_here(a, jm); x_patch8_here(a, jz); }   /* an empty entry (body 0) is a miss */
+            x_ret(x, 0); return a->err ? -1 : 0;
         case K_ADDX: {
             g_ld(x, 1, RCX, o->rm, 0);
             switch (o->a3) {

@@ -951,6 +951,7 @@ A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
     LOG("[boot] MODELLED hook (ASSUMPTION, 0.4.378): because the root is answered as NOT verified secure, the kernel's IOSecureBSDRoot would call its 'remove all memory devices' loop (at 0xfffffff0080eaaac), deleting md0 - the RAM disk that is the kernel root - so every later read of it fails with ENXIO (0.4.375 dump). The emulator SKIPS that loop and keeps md0. The root is still NOT claimed to be secure; no check is passed and no cryptography is faked.\n");
     /* 0.4.645 diagnostic (changes nothing): trace the first RTBuddy::setPowerState call whose object has [+176] low 24 bits 0x94abc0 (the ANS2 RTBuddy of this DeviceTree) */
     { A64 *cr = a64m_cpu(m); cr->ct_arm_pc = 0; cr->ct_off = ~0ull; cr->ct_val = 0xd1f800ull;  /* object address (ANS2 RTBuddy, same heap address in the last runs; [+176] low bits vary between builds) */ cr->ct_cap = 0; cr->ct_max = 400000; }
+    a64m_cpu(m)->noic = getenv("XN_NOIC") != NULL;   /* 0.4.759 */
     a64m_cpu(m)->callnat = getenv("XN_CALLDIAG") == NULL;   /* 0.4.758 */
     a64m_cpu(m)->hle_pc = getenv("XN_NOHLE") ? 0 : 0xfffffff007b859b4ull;   /* 0.4.752: video-console glyph painter replaced by C (verified by hash, exact steps) */
     a64m_cpu(m)->jmp_pc = 0xfffffff0080eaaacull; a64m_cpu(m)->jmp_to = 0xfffffff0080eaaf0ull;

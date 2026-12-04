@@ -387,7 +387,13 @@ static int ja_emit(JA *x, const JBlk *b, unsigned n) {
                 a_addi(a, 6, 6, 1); a_mem(a, 2, 0, 6, (uint32_t)offsetof(A64, ret_i));
             }
             if (o->a1 == 1) { a_movi(a, 1, x->cur_ppc + 4); a_strx(a, 1, AO_X(30)); }
-            a_strx(a, 0, AO_PC); a_flush_steps(x, 1); a_epilogue(x, 0); return a->err ? -1 : 0;
+            a_strx(a, 0, AO_PC); a_flush_steps(x, 1);
+            /* 0.4.759 inline cache (see jitx86.h): hit = branch into the successor's body */
+            ae(a, 0xD360FC01u); ae(a, 0x92402421u);                 /* lsr x1,x0,#2 ; and x1,x1,#1023 */
+            a_addoff(a, 2, (uint32_t)offsetof(A64, icb)); ae(a, 0x8B011042u);   /* add x2,x2,x1,lsl#4 */
+            ae(a, 0xA9401043u); ae(a, 0xEB00007Fu);                 /* ldp x3,x4,[x2] ; cmp x3,x0 */
+            { int jm = a_bcc(a, 1); int jz = a_cbz(a, 1, 4, 0); ae(a, 0xD61F0080u); a_patch_here(a, jm); a_patch_here(a, jz); }   /* b.ne miss ; cbz x4,miss (empty entry) ; br x4 */
+            a_epilogue(x, 0); return a->err ? -1 : 0;
         default: gen_op: {   /* everything else: the interpreter's exec() */
             a_flush_steps(x, 0); x->pend = 0;
             a_mov(a, 0, 19); a_movi(a, 1, w); a_movi(a, 2, x->cur_ppc);
