@@ -1646,7 +1646,8 @@ static int jit_class(const A64 *c, uint32_t w) {
         else if ((w >> 25) == 0x6B && ((w >> 16) & 31) == 31 && (((w >> 10) & 63) == 2 || ((w >> 10) & 63) == 3) && ((((w >> 21) & 15) == 0) || (((w >> 21) & 15) == 8))) return 2;   /* BRAA/BRAB/BRAAZ/BRABZ: like BR, no signature check */
         else if ((w >> 25) == 0x6B && ((w >> 16) & 31) == 31 && (((w >> 10) & 63) == 2 || ((w >> 10) & 63) == 3) && ((((w >> 21) & 15) == 1) || (((w >> 21) & 15) == 9))) { }   /* BLRAA/BLRAB/BLRAAZ/BLRABZ: like BLR */
         else if ((w & 0xfffff01fu) == 0xd503301fu) return ((w >> 5) & 7) == 2 ? 0 : 1;   /* DSB/DMB/ISB/SB: no effect (CLREX clears the monitor: stays in exec) */
-        else if ((w & 0xffffffe0u) == 0xd538d080u || (w & 0xffffffe0u) == 0xd53bd040u || (w & 0xffffffe0u) == 0xd53bd060u) return 1;   /* MRS TPIDR_EL1 / TPIDR_EL0 / TPIDRRO_EL0: plain register reads, executed through exec() */
+        else if ((w & 0xfff00000u) == 0xd5300000u) return 1;   /* 0.4.759 MRS (any system register): a read, executed through exec() with the step count flushed (a fault or trap leaves the block like a load fault) */
+        else if ((w & 0xfffff0ffu) == 0xd50340dfu) return 1;   /* MSR DAIFSet,#imm: only masks interrupts, so nothing can become takeable inside the block (DAIFClr stays in the interpreter) */
         else if (w == 0xd65f0bffu || w == 0xd65f0fffu) return 2;                   /* RETAA, RETAB */
         else if ((w & 0xfffff01fu) == 0xd503201fu) { unsigned h = (w >> 5) & 0x7f; return (h >= 2 && h <= 5) ? 0 : 1; }   /* HINT (NOP, PACIBSP, ...) but not WFE/WFI/SEV/SEVL */
         else return 0;
