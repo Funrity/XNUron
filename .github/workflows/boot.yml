@@ -48,8 +48,8 @@ on:
       thr:
         description: "XN_JIT_THR: executions before a block is compiled (default 24)"
         default: ""
-      callnat:
-        description: "XN_CALLNAT=1: BL/BLR compiled although the call diagnostics are on (A/B)"
+      calldiag:
+        description: "XN_CALLDIAG=1: calls stay interpreted while the call diagnostics are on (the old behaviour, A/B)"
         default: "false"
       nohle:
         description: "XN_NOHLE=1: kernel function replacements off (A/B)"
@@ -113,7 +113,7 @@ jobs:
           [ "${{ inputs.nohle }}" = true ] && export XN_NOHLE=1
           [ "${{ inputs.phase }}" = true ] && export XN_PHASE=1
           [ -n "${{ inputs.thr }}" ] && export XN_JIT_THR="${{ inputs.thr }}"
-          [ "${{ inputs.callnat }}" = "true" ] && export XN_CALLNAT=1
+          [ "${{ inputs.calldiag }}" = "true" ] && export XN_CALLDIAG=1
           [ "${{ inputs.isample }}" = true ] && export XN_ISAMPLE=1
           [ -n "${{ inputs.capk }}" ] && export XN_JIT_CAPK="${{ inputs.capk }}"
           [ "${{ inputs.nofb }}" = true ] && export XN_NOFB=1
@@ -121,7 +121,7 @@ jobs:
           [ -n "${{ inputs.hist_pc }}" ] && export XN_HIST_PC="${{ inputs.hist_pc }}"
           [ -n "${{ inputs.dumpfn }}" ] && export XN_DUMPFN="${{ inputs.dumpfn }}"
           if [ "${{ inputs.ab }}" = true ]; then
-            if [ "${{ inputs.abref }}" = nohle ]; then REFENV="XN_NOHLE=1"; else REFENV="XN_NOJIT=1 XN_NOHLE=1"; fi
+            if [ "${{ inputs.abref }}" = nohle ]; then REFENV="XN_NOHLE=1"; elif [ "${{ inputs.abref }}" = calldiag ]; then REFENV="XN_CALLDIAG=1"; else REFENV="XN_NOJIT=1 XN_NOHLE=1"; fi
             env $REFENV ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" 2>&1 >/dev/null | grep -aE "^\[prof\] total|^\[hle\] |^\[exc\] sync exception #[0-7] |^\[cpu\]" | sed "s/^/[ab-nojit] /" > ab.txt || true
           fi
           if [ "${{ inputs.perf }}" = true ]; then

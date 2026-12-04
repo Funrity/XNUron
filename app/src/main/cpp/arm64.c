@@ -2126,7 +2126,14 @@ static int jit_try(A64 *c, uint64_t limit) {
     uint64_t pc = c->pc;
     if (pc & 3) return 0;
     const uint8_t *page;
-    if (MMU_ON(c)) { if (!(c->if_valid && (pc >> 12) == c->if_pg)) { JR(1); return 0; } page = c->if_host; }
+    if (MMU_ON(c)) {
+        if (!(c->if_valid && (pc >> 12) == c->if_pg)) {   /* 0.4.758: fill the ifetch page cache here (same walk as the interpreter's fetch) instead of spending one interpreted step per page change */
+            if (c->mode == A64_MODE_SYSTEM && (((c->el == 0 || !(c->daif & 2)) && (c->irq_line || a64_irq_asserted(c))) || ((c->el == 0 || !(c->daif & 1)) && fiq_asserted(c)))) { JR(1); return 0; }   /* an interrupt is taken before the fetch: no walk */
+            uint64_t ppc; if (xlate(c, pc, &ppc) >= 0) { JR(1); return 0; }
+            uint8_t *fb = ptr(c, ppc & ~0xfffull, 4096); if (!fb || !ptr(c, ppc, 4)) { JR(1); return 0; }
+            c->if_valid = true; c->if_pg = pc >> 12; c->if_host = fb; JR(7);
+        }
+        page = c->if_host; }
     else { page = ptr(c, pc & ~0xfffull, 4096); if (!page) return 0; }
     const uint32_t *pw = (const uint32_t *)(const void *)page;
     unsigned off = (unsigned)(pc & 0xfff);
