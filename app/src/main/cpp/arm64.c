@@ -2151,7 +2151,7 @@ static int jit_try(A64 *c, uint64_t limit) {
     unsigned off = (unsigned)(pc & 0xfff);
     JBlk *b = &j->tab[((uint32_t)(pc >> 2) * 0x9E3779B1u) >> (32 - JB_BITS)];
     int valid = b->pc == pc && b->host == page && b->w0 == pw[off >> 2];
-    if (valid && b->n > 1 && (!c->jitfast || b->gen != c->jit_gen || b->pv != *b->cpp)) { for (unsigned q = 1; q < b->n; q++) if (b->w[q] != pw[b->po[q] >> 2]) { valid = 0; break; } }
+    if (valid && b->n > 1) { for (unsigned q = 1; q < b->n; q++) if (b->w[q] != pw[b->po[q] >> 2]) { valid = 0; break; } }
     if (valid && (b->gen != c->jit_gen || b->pv != *b->cpp)) {   /* the page was written or an IC happened, but the words are unchanged: keep the block */
         uint16_t *cpp = &j->cp[(size_t)(page - c->mem) >> 12]; if (!*cpp) *cpp = 1;
         b->gen = c->jit_gen; b->cpp = cpp; b->pv = *cpp; j->flushes++;
