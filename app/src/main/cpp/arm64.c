@@ -1251,7 +1251,7 @@ static int exec(A64 *c, uint32_t i, uint64_t *next) {
  *  - every page it touches is plain RAM, mapped, and (for stores) writable, and the framebuffer rows do not overlap what is read,
  *  - no timer interrupt would fire inside the replaced instructions (the same rule the block cache uses).
  * Anything else declines and the instructions are interpreted as before. */
-volatile int a64_phase; unsigned a64_jit_wraps; uint32_t *a64_ihist; uint32_t a64_iw[4096], a64_iwex[4096];   /* 0.4.754 XN_PHASE sampler: 0 outside a64_run, 1 block dispatch, 2 native code, 3 interpreter, 4 compile, 5 HLE */
+volatile int a64_phase; unsigned a64_jit_wraps; uint32_t *a64_ihist; uint32_t a64_iw[4096], a64_iwex[4096]; uint64_t a64_iel[2], a64_jr[2][12], a64_e0pg[4096][2];   /* 0.4.758 XN_ISAMPLE: steps by EL, jit_try decline reasons by EL, EL0 pages */ /* 0.4.754 XN_PHASE sampler: 0 outside a64_run, 1 block dispatch, 2 native code, 3 interpreter, 4 compile, 5 HLE */
 #define HLE_WORDS 635u
 #define HLE_HASH 0x1dd27b9e71c22ae3ull
 static int hle_rd32(A64 *c, uint64_t va, uint32_t *w) {
@@ -1433,7 +1433,7 @@ __attribute__((noinline)) static void step_hooks_b(A64 *c, uint64_t pc, uint32_t
 }
 
 #define A64_IHIST (1u << 20)
-extern uint32_t *a64_ihist, a64_iw[4096], a64_iwex[4096];
+extern uint32_t *a64_ihist, a64_iw[4096], a64_iwex[4096]; extern uint64_t a64_iel[2], a64_jr[2][12], a64_e0pg[4096][2];
 static int step(A64 *c) {
     if (c->mode == A64_MODE_SYSTEM && (c->el == 0 || !(c->daif & 2)) && a64_irq_asserted(c)) {
         take_exc(c, 1, 0, c->pc);
@@ -1447,6 +1447,7 @@ static int step(A64 *c) {
         return 0;
     }
     uint64_t pc = c->pc;
+    if (__builtin_expect(a64_ihist != NULL, 0)) { a64_iel[c->el ? 1 : 0]++; if (!c->el) { unsigned h = (unsigned)((pc >> 12) * 0x9E3779B1u) >> 20; if (a64_e0pg[h][0] != (pc >> 12)) { a64_e0pg[h][0] = pc >> 12; a64_e0pg[h][1] = 0; } a64_e0pg[h][1]++; } }
     if (__builtin_expect(a64_ihist != NULL, 0)) { uint64_t k = (pc - 0xfffffff007004000ull) >> 6; a64_ihist[k < A64_IHIST ? k : A64_IHIST - 1]++; }   /* XN_ISAMPLE: steps that really ran in the interpreter, by 64-byte kernel bucket */
     uint64_t ppc = pc; int ffsc = 0x04;
     uint8_t *p = NULL;
@@ -2117,14 +2118,15 @@ static int jit_link(JitSt *j, JBlk *b, int sl, JBlk *nb) {
     int32_t r32 = (int32_t)rel; memcpy(at, &r32, 4); b->lkto[sl] = nb->body; return 1;
 }
 #endif
+#define JR(r) do { if (__builtin_expect(a64_ihist != NULL, 0)) a64_jr[c->el ? 1 : 0][r]++; } while (0)
 static int jit_try(A64 *c, uint64_t limit) {
     JitSt *j = c->jit ? c->jit : jit_get(c);
     if (!j || j->off) return 0;
-    if (c->tr_on | c->aw_val | (c->ct_arm_pc != 0) | (c->e6_arm & !c->e6_n)) return 0;
+    if (c->tr_on | c->aw_val | (c->ct_arm_pc != 0) | (c->e6_arm & !c->e6_n)) { JR(0); return 0; }
     uint64_t pc = c->pc;
     if (pc & 3) return 0;
     const uint8_t *page;
-    if (MMU_ON(c)) { if (!(c->if_valid && (pc >> 12) == c->if_pg)) return 0; page = c->if_host; }
+    if (MMU_ON(c)) { if (!(c->if_valid && (pc >> 12) == c->if_pg)) { JR(1); return 0; } page = c->if_host; }
     else { page = ptr(c, pc & ~0xfffull, 4096); if (!page) return 0; }
     const uint32_t *pw = (const uint32_t *)(const void *)page;
     unsigned off = (unsigned)(pc & 0xfff);
@@ -2137,7 +2139,7 @@ static int jit_try(A64 *c, uint64_t limit) {
     }
     if (!valid) {
         unsigned hi = ((uint32_t)(pc >> 2) * 0x9E3779B1u) >> 16;
-        if (++j->cnt[hi] < j->thr) return 0;
+        if (++j->cnt[hi] < j->thr) { JR(2); return 0; }
         j->cnt[hi] = 0;
         const uint64_t pb = pc & ~0xfffull;
         unsigned n = 0, coff = off; uint64_t np = pc; int term = 0;
@@ -2180,7 +2182,7 @@ static int jit_try(A64 *c, uint64_t limit) {
 #endif
     }
     unsigned n = b->n;
-    if (!n) return 0;
+    if (!n) { JR(3); return 0; }
     if (j->lb) {   /* the previous block ended at exactly this pc: remember the direct link */
         if (j->lsteps == c->steps && j->lt == pc && j->lver == c->jit_ver) { j->lb->nx[j->ls] = b; j->lb->nv[j->ls] = c->jit_ver; }
         j->lb = NULL;
@@ -2190,11 +2192,11 @@ static int jit_try(A64 *c, uint64_t limit) {
         uint64_t now = a64_counter(c);
         if ((c->cntv_ctl & 3) == 1 && c->cntv_cval > now && c->cntv_cval - now < budget) budget = c->cntv_cval - now;
         if ((c->cntp_ctl & 3) == 1 && c->cntp_cval > now && c->cntp_cval - now < budget) budget = c->cntp_cval - now;
-        if ((c->el == 0 || !(c->daif & 2)) && a64_irq_asserted(c)) return 0;
-        if ((c->el == 0 || !(c->daif & 1)) && fiq_asserted(c)) return 0;
-        if (c->irq_line && (c->el == 0 || !(c->daif & 2))) return 0;
+        if ((c->el == 0 || !(c->daif & 2)) && a64_irq_asserted(c)) { JR(4); return 0; }
+        if ((c->el == 0 || !(c->daif & 1)) && fiq_asserted(c)) { JR(4); return 0; }
+        if (c->irq_line && (c->el == 0 || !(c->daif & 2))) { JR(4); return 0; }
     }
-    if (n > budget) return 0;
+    if (n > budget) { JR(5); return 0; }
 #ifdef JIT_NATIVE
     const unsigned mm0 = MMU_ON(c) ? 1u : 0u; const uint64_t ws0 = jit_ranges(c, NULL, NULL, NULL);   /* constant while a chain runs: MMU / watch ranges change only through instructions that end the chain */
 #endif
