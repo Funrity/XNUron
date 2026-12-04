@@ -1643,7 +1643,7 @@ static int jit_class(const A64 *c, uint32_t w) {
         else if (w == 0xd65f0bffu || w == 0xd65f0fffu) return 2;                   /* RETAA, RETAB */
         else if ((w & 0xfffff01fu) == 0xd503201fu) { unsigned h = (w >> 5) & 0x7f; return (h >= 2 && h <= 5) ? 0 : 1; }   /* HINT (NOP, PACIBSP, ...) but not WFE/WFI/SEV/SEVL */
         else return 0;
-        return (c->nm_on || c->ex_seen) ? 0 : 2;                                    /* calls carry per-call diagnostics */
+        return (!c->callnat && (c->nm_on || c->ex_seen)) ? 0 : 2;                                    /* calls carry per-call diagnostics */
     }
     default: return 0;
     }

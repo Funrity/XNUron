@@ -48,6 +48,9 @@ on:
       thr:
         description: "XN_JIT_THR: executions before a block is compiled (default 24)"
         default: ""
+      callnat:
+        description: "XN_CALLNAT=1: BL/BLR compiled although the call diagnostics are on (A/B)"
+        default: "false"
       nohle:
         description: "XN_NOHLE=1: kernel function replacements off (A/B)"
         default: "false"
@@ -110,6 +113,7 @@ jobs:
           [ "${{ inputs.nohle }}" = true ] && export XN_NOHLE=1
           [ "${{ inputs.phase }}" = true ] && export XN_PHASE=1
           [ -n "${{ inputs.thr }}" ] && export XN_JIT_THR="${{ inputs.thr }}"
+          [ "${{ inputs.callnat }}" = "true" ] && export XN_CALLNAT=1
           [ "${{ inputs.isample }}" = true ] && export XN_ISAMPLE=1
           [ -n "${{ inputs.capk }}" ] && export XN_JIT_CAPK="${{ inputs.capk }}"
           [ "${{ inputs.nofb }}" = true ] && export XN_NOFB=1

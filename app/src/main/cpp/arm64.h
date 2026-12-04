@@ -143,6 +143,7 @@ typedef struct {
     uint64_t bh_lo, bh_hi; unsigned bh_n; struct { uint64_t steps, pc, lr, lr2, off, val; uint8_t sz, wr; } bh[64];   /* diagnostic: history of accesses to a physical block */
     uint64_t watch_lo, watch_hi; unsigned watch_n; struct { uint64_t pc, addr, val; uint8_t wr, sz; } watch[24];   /* diagnostic: accesses to a physical range (boot_args) */
     /* 0.4.79 diagnostic: strings passed (x1/x2) to calls that look like DeviceTree property names but are not in the DeviceTree */
+    int callnat;   /* 0.4.758: calls (BL/BLR/BLRAA) may be compiled although the call diagnostics (DT-name probe, first-call list, exception ring) are on: those then see only interpreted calls */
     int nm_on; uint32_t nm_dth[16384]; uint32_t nm_evh[8192]; uint64_t nm_seenp[4096]; unsigned nm_n, nm_calls; char nm[256][40]; uint64_t nm_pc[256];
     A64UnimplSvc on_unimpl_svc;
     uint32_t jit_smc;        /* 0.4.720 number of guest stores that hit a page holding compiled blocks */
