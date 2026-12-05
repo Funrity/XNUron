@@ -271,7 +271,7 @@ static int ja_emit(JA *x, const JBlk *b, unsigned n) {
     a_movi(a, 1, (uint64_t)(uintptr_t)x->vc); ae(a, 0xF9400021u);   /* ldr x1,[x1] */
     a_ldrx(a, 2, (b->pc >> 63) ? AO_VERH : AO_VER); a_cmpr(a, 1, 2); x->ex[x->nex++] = a_bcc(a, AC_NE);
     a_ldrx(a, 1, AO_STEPS); a_movi(a, 3, n); a_addr(a, 1, 1, 3); a_ldrx(a, 2, AO_LIM); a_cmpr(a, 1, 2); x->ex[x->nex++] = a_bcc(a, AC_HI);   /* steps + n <= jit_lim */
-    if (!x->c->nohist) {   /* 0.4.762: XN_NOHIST=1 drops the per-block diagnostics (block counter + pc history ring) */
+    if (!x->c->nohist) {   /* 0.4.762: nohist (default; XN_PCHIST=1 turns it off) drops the per-block diagnostics (block counter + pc history ring) */
     a_ldrx(a, 1, AO_DN); a_addi(a, 1, 1, 1); a_strx(a, 1, AO_DN);                                                                          /* jit_dn++ */
     a_mem(a, 2, 1, 1, AO_HISTI); a_addi(a, 2, 1, 1); a_mem(a, 2, 0, 2, AO_HISTI); ae(a, 0x12002C21u);                                       /* w1 = i; i++ ; and w1,w1,#4095 */
     a_movi(a, 3, b->pc); a_addoff(a, 4, AO_HIST); ae(a, 0xF8217883u);                                                           /* str x3,[x4,x1,lsl#3] */

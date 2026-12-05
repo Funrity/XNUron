@@ -144,7 +144,7 @@ typedef struct {
     uint64_t bh_lo, bh_hi; unsigned bh_n; struct { uint64_t steps, pc, lr, lr2, off, val; uint8_t sz, wr; } bh[64];   /* diagnostic: history of accesses to a physical block */
     uint64_t watch_lo, watch_hi; unsigned watch_n; struct { uint64_t pc, addr, val; uint8_t wr, sz; } watch[24];   /* diagnostic: accesses to a physical range (boot_args) */
     /* 0.4.79 diagnostic: strings passed (x1/x2) to calls that look like DeviceTree property names but are not in the DeviceTree */
-    int nohist;    /* 0.4.762: XN_NOHIST=1: native blocks do not count entries nor record their pc in pc_hist (A/B of the per-block entry cost) */
+    int nohist;    /* 0.4.762: default 1: native blocks do not count entries nor record their pc in pc_hist; XN_PCHIST=1 sets 0 (debugging) */
     int nofast;    /* 0.4.760: XN_NOFASTTLB=1 keeps the old (long) native soft-TLB sequence (A/B) */
     int jitfast;   /* 0.4.759: a block whose page generation/write counter is unchanged is not re-compared word by word (set by the machine; the fuzzers write guest memory behind the cache's back and keep the full scan) */
     int nosplit;   /* 0.4.759: XN_NOSPLIT=1: every TLB flush bumps both link versions (A/B) */
