@@ -422,6 +422,14 @@ int main(int argc, char **argv) {
           for (uint64_t pg = 0xfffffff0082c0000ull; pg < 0xfffffff008330000ull; pg += 0x1000) { uint64_t pa8; uint8_t *q8; if (a64_virt_to_phys(c7, pg, &pa8) || !(q8 = a64m_ram_at(m, pa8, 0x1000))) continue;
             for (uint32_t o = 0; o < 0x1000; o += 4) { uint32_t w; memcpy(&w, q8 + o, 4); uint32_t t = w & 0xffc00000u; if ((t != 0x39000000u && t != 0x39400000u) || ((w >> 10) & 0xfff) != 220u) continue;
               fprintf(stderr, "[b220] %s w%u,[x%u,#220] at %llx\n", t == 0x39000000u ? "STRB" : "LDRB", w & 31, (w >> 5) & 31, (unsigned long long)((pg + o) & 0xfffffffffull)); } } }
+        { /* 0.4.764 diagnostic (changes nothing): XN_PEEK="**9188628:140,77ff500:20" prints 64-bit words at kernel VA 0xfffffff0<hex> after the run; each leading '*' dereferences the value once first ("[peek] <spec> @<va>: <idx>=<word>..."); entries of runtime vtables are plain function pointers */
+          const char *pk = getenv("XN_PEEK");
+          while (pk && *pk) { char sp[64]; size_t n = 0; while (*pk && *pk != ',' && n < 63) sp[n++] = *pk++; sp[n] = 0; if (*pk == ',') pk++;
+            const char *q = sp; int der = 0; while (*q == '*') { der++; q++; } char *e; uint64_t va = 0xfffffff000000000ull | strtoull(q, &e, 16); unsigned cnt = *e == ':' ? (unsigned)strtoul(e + 1, NULL, 0) : 8; int ok = 1;
+            for (int d = 0; d < der && ok; d++) { uint64_t pa8; uint8_t *q8; uint64_t v = 0; if (a64_virt_to_phys(c7, va, &pa8) || !(q8 = a64m_ram_at(m, pa8, 8))) { ok = 0; break; } memcpy(&v, q8, 8); va = v; }
+            fprintf(stderr, "[peek] %s @%llx:", sp, (unsigned long long)va); if (!ok) { fprintf(stderr, " unreadable\n"); continue; }
+            for (unsigned z = 0; z < cnt; z++) { uint64_t pa8; uint8_t *q8; uint64_t v = 0; if (a64_virt_to_phys(c7, va + 8ull * z, &pa8) || !(q8 = a64m_ram_at(m, pa8, 8))) { fprintf(stderr, " %u=?", z); continue; } memcpy(&v, q8, 8); fprintf(stderr, " %u=%llx", z, (unsigned long long)v); }
+            fprintf(stderr, "\n"); } }
         { /* 0.4.699 diagnostic (changes nothing): where does the kernel's memory-device code (bsd/dev/memdev.c: mdevadd) live? Exact C strings "md%d" / "rmd%d" / "disk%d" and their ADRP+ADD references; for the first reference of "md%d" the words of the whole function (from the nearest preceding PACIBSP, 360 words) are printed as [fnw] for offline disassembly */
           static const char *xs[] = { "md%d", "rmd%d", "disk%d", "rdisk%d" };
           const uint64_t KB = 0x801004000ull, KV = 0xfffffff007004000ull, KL = 0x2400000ull; int dumped = 0;

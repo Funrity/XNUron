@@ -63,6 +63,10 @@ on:
       perf:
         description: "perf record of the run (function and hottest instructions), appended to boot.err"
         default: "false"
+      peek:
+        description: "XN_PEEK: kernel words after the run, e.g. **9188628:140 (see boot_cli.c)"
+        required: false
+        default: ""
       findbl:
         description: "XN_FINDBL: comma-separated hex kernel VAs (low 36 bits); lists the bl/b instructions that target them"
         required: false
@@ -130,6 +134,7 @@ jobs:
           [ -n "${{ inputs.dumpfn }}" ] && export XN_DUMPFN="${{ inputs.dumpfn }}"
           [ -n "${{ inputs.findstr }}" ] && export XN_FINDSTR="${{ inputs.findstr }}"
           [ -n "${{ inputs.findbl }}" ] && export XN_FINDBL="${{ inputs.findbl }}"
+          [ -n "${{ inputs.peek }}" ] && export XN_PEEK="${{ inputs.peek }}"
           if [ "${{ inputs.ab }}" = true ]; then
             if [ "${{ inputs.abref }}" = nohle ]; then REFENV="XN_NOHLE=1"; elif [ "${{ inputs.abref }}" = pchist ]; then REFENV="XN_PCHIST=1"; elif [ "${{ inputs.abref }}" = lit ]; then REFENV="XN_LIT=1"; elif [ "${{ inputs.abref }}" = nosha ]; then REFENV="XN_NOSHA=1"; elif [ "${{ inputs.abref }}" = calldiag ]; then REFENV="XN_CALLDIAG=1"; elif [ "${{ inputs.abref }}" = noic ]; then REFENV="XN_NOIC=1"; elif [ "${{ inputs.abref }}" = nosplit ]; then REFENV="XN_NOSPLIT=1"; elif [ "${{ inputs.abref }}" = nofasttlb ]; then REFENV="XN_NOFASTTLB=1"; elif [ "${{ inputs.abref }}" = scan ]; then REFENV="XN_JITSCAN=1"; elif [ "${{ inputs.abref }}" = thr4 ]; then REFENV="XN_JIT_THR=4"; elif [ "${{ inputs.abref }}" = thr8 ]; then REFENV="XN_JIT_THR=8"; else REFENV="XN_NOJIT=1 XN_NOHLE=1"; fi
             env $REFENV ./boot_cli ipsw.zip "${{ inputs.max_msteps }}" 2>&1 >/dev/null | grep -aE "^\[prof\] total|^\[hle\] |^\[exc\] sync exception #[0-7] |^\[cpu\]" | sed "s/^/[ab-nojit] /" > ab.txt || true
