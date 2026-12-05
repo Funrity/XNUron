@@ -18,7 +18,13 @@ extern volatile int a64_phase;
 static volatile unsigned long phase_n[6];
 extern unsigned a64_jit_wraps;
 extern uint32_t *a64_ihist, a64_iw[4096], a64_iwex[4096]; extern uint32_t a64_iw0[4096], a64_iw0ex[4096]; extern uint64_t a64_xt[16], a64_iel[2], a64_jr[2][12], a64_e0pg[4096][2];
-static void phase_tick(int sg) { (void)sg; int p = a64_phase; if (p < 0 || p > 5) p = 0; phase_n[p]++; }
+extern uint64_t a64_cur_block_pc(const A64 *c);
+static A64 *g_cpu_ph; static struct { uint64_t key; unsigned long n; } ph_nat[8192];
+static void phase_tick(int sg) { (void)sg; int p = a64_phase; if (p < 0 || p > 5) p = 0; phase_n[p]++;
+    if (p == 2 && g_cpu_ph) { uint64_t k = a64_cur_block_pc(g_cpu_ph) >> 8, h = (k * 0x9E3779B97F4A7C15ull) >> 51; for (int i = 0; i < 8; i++) { unsigned s = (unsigned)((h + (unsigned)i) & 8191); if (ph_nat[s].key == k + 1 || !ph_nat[s].key) { ph_nat[s].key = k + 1; ph_nat[s].n++; break; } } } }
+static void phase_native_report(void) { unsigned long tot = 0; for (int i = 0; i < 8192; i++) tot += ph_nat[i].n; if (!tot) return;
+    for (int r = 0; r < 30; r++) { int bi = 0; for (int i = 1; i < 8192; i++) if (ph_nat[i].n > ph_nat[bi].n) bi = i; if (!ph_nat[bi].n) break;
+        fprintf(stderr, "[phase-native] %5.2f%% of native time: kernel block page %llx (256 B)\n", 100.0 * (double)ph_nat[bi].n / (double)tot, (unsigned long long)((ph_nat[bi].key - 1) << 8)); ph_nat[bi].n = 0; } }
 static void phase_report(void) { static const char *nm[6] = { "outside-run", "dispatch", "native", "interp", "compile", "hle" }; unsigned long t = 0; for (int k = 0; k < 6; k++) t += phase_n[k]; if (!t) return;
     fprintf(stderr, "[phase] ms=%lu", t); for (int k = 0; k < 6; k++) fprintf(stderr, " %s=%.1f%%", nm[k], 100.0 * (double)phase_n[k] / (double)t); fprintf(stderr, "\n"); }
 int main(int, char **);
@@ -44,7 +50,7 @@ int main(int argc, char **argv) {
     uint64_t maxm = argc > 2 ? strtoull(argv[2], 0, 10) : 4000;
     A64Machine *m = a64_attempt_ipsw(file_read, f, sz); if (!m) { fprintf(stderr, "out of memory\n"); return 2; }
     uint64_t steps = 0; A64MState st; clock_t t0 = clock(), tp = t0; uint64_t ph = 0, pm = 0;
-    { struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = on_segv; sa.sa_flags = SA_SIGINFO; sigaction(SIGSEGV, &sa, NULL); g_cpu = a64m_cpu(m); }
+    { struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = on_segv; sa.sa_flags = SA_SIGINFO; sigaction(SIGSEGV, &sa, NULL); g_cpu = g_cpu_ph = a64m_cpu(m); }
     { /* 0.4.750 diagnostic (changes nothing): XN_DUMPFN="7b85600+800,8d24680+1800" prints the kernel-image words at 0xfffffff0<hex>.. as "[fnw] <va>: <words>" (kernel text is static, so a run of 1 M steps is enough); disassemble offline with llvm-objdump */
       const char *df = getenv("XN_DUMPFN"); const uint64_t KB = 0x801004000ull, KV = 0xfffffff007004000ull;
       while (df && *df) { char *e; uint64_t va = 0xfffffff000000000ull | strtoull(df, &e, 16); if (*e != '+') break; uint64_t len = strtoull(e + 1, &e, 16);
@@ -84,7 +90,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "[isample] %5.2f%% %llx\n", 100.0 * a64_ihist[bi] / (double)tot, (unsigned long long)(0xfffffff007004000ull + ((uint64_t)bi << 6)) & 0xfffffffffull); a64_ihist[bi] = 0; }
         for (int r = 0; r < 25; r++) { unsigned bi = 0; for (unsigned k = 1; k < 4096; k++) if (a64_iw[k] > a64_iw[bi]) bi = k; if (!a64_iw[bi]) break;
             fprintf(stderr, "[isample-op] %5.2f%% word>>20=%03x e.g. %08x\n", 100.0 * a64_iw[bi] / (double)tot, bi, a64_iwex[bi]); a64_iw[bi] = 0; } }
-    if (getenv("XN_PHASE")) { struct itimerval z; memset(&z, 0, sizeof z); setitimer(ITIMER_PROF, &z, NULL); phase_report(); }   /* stop the sampler before the end-of-run diagnostics */
+    if (getenv("XN_PHASE")) { struct itimerval z; memset(&z, 0, sizeof z); setitimer(ITIMER_PROF, &z, NULL); phase_report(); phase_native_report(); }   /* stop the sampler before the end-of-run diagnostics */
     { A64 *c = a64m_cpu(m); double w = (double)(clock() - t0) / CLOCKS_PER_SEC; fprintf(stderr, "[prof] total %llu steps in %.1f s cpu = %.2f M steps/s; tlb hit=%llu miss(walk)=%llu flush=%llu (miss %.3f%% of translations, %.1f steps per flush); wfi slept=%llu cnt_skip=%llu ifetch-page-cache hits=%llu\n", (unsigned long long)c->steps, w, c->steps / w / 1e6, (unsigned long long)c->pf_hit, (unsigned long long)c->pf_miss, (unsigned long long)c->pf_flush, 100.0 * c->pf_miss / (double)(c->pf_hit + c->pf_miss + 1), c->pf_flush ? (double)c->steps / c->pf_flush : 0.0, (unsigned long long)c->wfi_slept, (unsigned long long)c->cnt_skip, (unsigned long long)c->pf_ifhit); }
     size_t off = 0, n; char *b = malloc(65536);
     while ((n = a64m_log_read(m, off, b, 65536)) > 0) { fwrite(b, 1, n, stdout); off += n; }
