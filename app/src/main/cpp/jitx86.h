@@ -196,9 +196,11 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
     x->ex[x->nex++] = x_jcc32(a, CC_NE);
     x_mov_rm(a, 1, RAX, RBX, OFF_STEPS); x_alu_ri(a, 1, 0, RAX, (int32_t)n); op_m(a, 0, 1, 0, 0x3B, RAX, RBX, -1, 0, OFF_LIM);          /* steps + n <= jit_lim */
     x->ex[x->nex++] = x_jcc32(a, CC_A);
+    if (!x->c->nohist) {   /* 0.4.762: XN_NOHIST=1 drops the per-block diagnostics (block counter + pc history ring) */
     op_m(a, 0, 1, 0, 0xFF, 0, RBX, -1, 0, OFF_DN);                                                                                  /* inc qword [rbx+jit_dn] */
     x_mov_rm(a, 0, RAX, RBX, OFF_HISTI); x_mov_rr(a, 0, RCX, RAX); x_alu_ri(a, 0, 0, RAX, 1); x_mov_mr(a, 0, RBX, OFF_HISTI, RAX); x_alu_ri(a, 0, 4, RCX, 4095);
     x_mov_ri(a, RDX, b->pc); op_m(a, 0, 1, 0, 0x89, RDX, RBX, RCX, 3, OFF_HIST);                                                    /* pc_hist[i++ & 4095] = pc */
+    }
     x_mov_ri(a, RAX, (uint64_t)(uintptr_t)b); x_mov_mr(a, 1, RBX, OFF_CUR, RAX);                                                    /* jit_cur = this block */
     for (unsigned k = 0; k < n; k++) {
         const JOp *o = &b->op[k];
