@@ -57,6 +57,13 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[fnw] %llx:", (unsigned long long)(va & 0xfffffffffull));
         for (uint64_t z = 0; z < len; z += 4) { uint32_t w = 0; uint8_t *q = a64m_ram_at(m, va + z - KV + KB, 4); if (q) memcpy(&w, q, 4); fprintf(stderr, " %08x", w); }
         fprintf(stderr, "\n"); df = *e == ',' ? e + 1 : e; } }
+    { /* 0.4.763 diagnostic (changes nothing): XN_FINDSTR="IOMedia,BSD Name" lists every exact NUL-delimited occurrence of each string in the kernel image ("[fstr] <string> @ <va>") and every adrp+add pair (add within 6 instructions, same register) that builds that address ("[fxref] <string> <va of the add>") */
+      const char *fs = getenv("XN_FINDSTR"); const uint64_t KB = 0x801004000ull, KV = 0xfffffff007004000ull, LEN = 0x3000000ull;
+      const uint8_t *img = fs ? a64m_ram_at(m, KB, LEN) : NULL;
+      while (img && fs && *fs) { char str[96]; size_t n = 0; while (*fs && *fs != ',' && n < 95) str[n++] = *fs++; str[n] = 0; if (*fs == ',') fs++; if (!n) continue;
+        for (uint64_t o = 1; o + n + 1 < LEN; o++) { if (img[o - 1] != 0 || memcmp(img + o, str, n) || img[o + n] != 0) continue; uint64_t sva = KV + o; fprintf(stderr, "[fstr] %s @ %llx\n", str, (unsigned long long)(sva & 0xfffffffffull));
+          for (uint64_t c = 0; c + 4 <= LEN; c += 4) { uint32_t w; memcpy(&w, img + c, 4); if ((w & 0x9f000000u) != 0x90000000u) continue; int rd = w & 31; int64_t im = (((int64_t)((w >> 5) & 0x7ffff) << 2) | ((w >> 29) & 3)); if (im & 0x100000) im -= 0x200000; uint64_t pg = ((KV + c) & ~0xfffull) + ((uint64_t)im << 12); if (pg != (sva & ~0xfffull)) continue;
+            for (int q = 1; q <= 6 && c + 4 * (uint64_t)(q + 1) <= LEN; q++) { uint32_t x; memcpy(&x, img + c + 4 * q, 4); if ((x & 0xffc003e0u) == (0x91000000u | ((uint32_t)rd << 5)) && ((x >> 10) & 0xfff) == (sva & 0xfff)) { fprintf(stderr, "[fxref] %s %llx\n", str, (unsigned long long)((KV + c + 4 * q) & 0xfffffffffull)); break; } } } } } }
     if (getenv("XN_ISAMPLE")) a64_ihist = calloc(1u << 20, sizeof(uint32_t));
     if (getenv("XN_PHASE")) {   /* 0.4.754: where the wall time goes: SIGPROF every ms, counted by the phase the run loop was in */
         static const char *nm[6] = { "outside-run", "dispatch", "native", "interp", "compile", "hle" };
