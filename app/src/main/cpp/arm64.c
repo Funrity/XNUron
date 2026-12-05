@@ -1385,6 +1385,81 @@ static int hle_try(A64 *c) {
     if (r == 0) c->hle_decl++;
     return r;
 }
+/* ---------------------------------------------------------------------------------------------------------------------------------
+ * 0.4.761 HLE of the XNU SHA-256 block function (ARMv8 crypto extension, entry sha_pc = 0xfffffff0081d6460, K table 0x100 bytes before it):
+ * x0 = state (8 words), x1 = number of 64-byte blocks (>= 1), x2 = data, x3 = K table (code-signature hashing in the kernel). The replacement is exact:
+ * the function with its K table (243 words) must hash to the expected value; it saves v0-v7 and v16-v24 in a 272-byte stack frame and restores
+ * them, so the only architectural effects are the state words, those 272 bytes of dead stack, x1 = 0, x2 += 64*n, x3 = K + 256, x4 = 0,
+ * NZCV = 0110 (last `subs x1` reaching zero) and the step count 107 + 104*(n-1) + 21. Declines on anything unusual (unmapped / read-only /
+ * overlapping memory, unaligned sp, alignment checking on, n outside 1..256, a timer that would fire inside). */
+#define SHA_WORDS 243u
+#define SHA_HASH 0x2a30e2e40344c273ull
+static int sha_verify(A64 *c) {
+    const uint64_t E = c->sha_pc - 0x100; uint64_t h = 0xcbf29ce484222325ull;
+    for (unsigned k = 0; k < SHA_WORDS; k++) { uint32_t w; if (!hle_rd32(c, E + 4ull * k, &w)) return 0; for (int b = 0; b < 4; b++) { h ^= (w >> (8 * b)) & 0xff; h *= 0x100000001b3ull; } }
+    return h == SHA_HASH;
+}
+static int hle_rdbuf(A64 *c, uint64_t va, uint8_t *dst, uint64_t len) {
+    if (!hle_pages_ok(c, va, len, 0)) return 0;
+    while (len) { unsigned k = 0x1000u - (unsigned)(va & 0xfff); if (k > len) k = (unsigned)len; const uint8_t *p = hle_hp(c, va, k, 0); if (!p) return 0; memcpy(dst, p, k); dst += k; va += k; len -= k; }
+    return 1;
+}
+static int hle_wrbuf(A64 *c, uint64_t va, const uint8_t *src, uint64_t len) {   /* 0 ok, -1 fault inside st() */
+    const int slow = c->mw_any || c->vw_val;
+    while (len) { unsigned k = 0x1000u - (unsigned)(va & 0xfff); if (k > len) k = (unsigned)len; uint8_t *hp = slow ? NULL : hle_hp(c, va, k, 1);
+        if (hp) { memcpy(hp, src, k); jit_store_chk(c, hp, k); } else for (unsigned q = 0; q < k; q += 8) { uint64_t v; memcpy(&v, src + q, 8); if (st(c, va + q, 3, v)) return -1; }
+        src += k; va += k; len -= k; }
+    return 0;
+}
+static inline uint32_t sha_ror(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
+static void sha_compress(uint32_t s[8], const uint8_t *blk) {
+    static const uint32_t K[64] = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2 };
+    uint32_t w[64], a = s[0], b = s[1], cc = s[2], d = s[3], e = s[4], f = s[5], g = s[6], h = s[7];
+    for (int i = 0; i < 16; i++) w[i] = ((uint32_t)blk[4 * i] << 24) | ((uint32_t)blk[4 * i + 1] << 16) | ((uint32_t)blk[4 * i + 2] << 8) | blk[4 * i + 3];
+    for (int i = 16; i < 64; i++) { const uint32_t s0 = sha_ror(w[i - 15], 7) ^ sha_ror(w[i - 15], 18) ^ (w[i - 15] >> 3), s1 = sha_ror(w[i - 2], 17) ^ sha_ror(w[i - 2], 19) ^ (w[i - 2] >> 10); w[i] = w[i - 16] + s0 + w[i - 7] + s1; }
+    for (int i = 0; i < 64; i++) {
+        const uint32_t S1 = sha_ror(e, 6) ^ sha_ror(e, 11) ^ sha_ror(e, 25), ch = (e & f) ^ (~e & g), t1 = h + S1 + ch + K[i] + w[i];
+        const uint32_t S0 = sha_ror(a, 2) ^ sha_ror(a, 13) ^ sha_ror(a, 22), mj = (a & b) ^ (a & cc) ^ (b & cc), t2 = S0 + mj;
+        h = g; g = f; f = e; e = d + t1; d = cc; cc = b; b = a; a = t1 + t2;
+    }
+    s[0] += a; s[1] += b; s[2] += cc; s[3] += d; s[4] += e; s[5] += f; s[6] += g; s[7] += h;
+}
+static int hle_sha256(A64 *c) {
+    const uint64_t st0 = c->x[0], data = c->x[2], nb = c->x[1], sp = c->sp;
+    if (nb < 1 || nb > 256 || (sp & 15) || (c->sctlr_el1 & 2)) return 0;
+    const uint64_t dl = nb * 64, fr = sp - 272;
+    if (st0 + 32 < st0 || data + dl < data || hle_ovl(st0, 32, fr, 272) || hle_ovl(data, dl, fr, 272) || hle_ovl(st0, 32, data, dl)) return 0;
+    if (!hle_pages_ok(c, st0, 32, 1) || !hle_pages_ok(c, fr, 272, 1)) return 0;
+    static uint8_t buf[256 * 64]; uint8_t stb[32], fb[272]; uint32_t s[8];
+    if (!hle_rdbuf(c, data, buf, dl) || !hle_rdbuf(c, st0, stb, 32)) return 0;
+    const uint64_t n = 107 + 104 * (nb - 1) + 21;
+    if (c->mode == A64_MODE_SYSTEM) {
+        const uint64_t now = a64_counter(c);
+        if ((c->cntv_ctl & 3) == 1 && c->cntv_cval > now && c->cntv_cval - now < n) return 0;
+        if ((c->cntp_ctl & 3) == 1 && c->cntp_cval > now && c->cntp_cval - now < n) return 0;
+    }
+    memcpy(s, stb, 32); for (uint64_t b = 0; b < nb; b++) sha_compress(s, buf + 64 * b); memcpy(stb, s, 32);
+    for (int q = 0; q < 8; q++) memcpy(fb + 16 * q, c->vr[q], 16);
+    for (int q = 0; q < 8; q++) memcpy(fb + 128 + 16 * q, c->vr[16 + q], 16);
+    memcpy(fb + 256, c->vr[24], 16);
+    if (hle_wrbuf(c, fr, fb, 272) < 0) return -1;
+    if (hle_wrbuf(c, st0, stb, 32) < 0) return -1;
+    c->x[1] = 0; c->x[2] = data + dl; c->x[3] = c->sha_pc - 0x100 + 256; c->x[4] = 0;
+    c->n = 0; c->z = 1; c->c = 1; c->v = 0;
+    c->pc = c->x[30]; c->steps += n; c->sha_calls++; c->sha_saved += n - 1;
+    return 1;
+}
+static int sha_try(A64 *c) {
+    if (c->sha_st == 0) c->sha_st = sha_verify(c) ? 1 : 2;
+    if (c->sha_st != 1) return 0;
+    a64_phase = 5; int r = hle_sha256(c); a64_phase = 3;
+    if (r == 0) c->sha_decl++;
+    return r;
+}
 __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t i) {
     if (__builtin_expect(c->e6_pc != 0, 0) && pc == 0xfffffff007ed1ca8ull) c->e6_arm = 1;   /* armed when load_init_program starts */
     if (__builtin_expect(c->e6_pc != 0, 0) && c->e6_arm && !c->e6_n && (i & 0xffc00000u) == 0xb9000000u && ((i >> 10) & 0xfff) == 21 && (i & 31) != 31 && ((i >> 5) & 31) != 31 && ((i >> 5) & 31) != 29 && (uint32_t)c->x[i & 31] == 6 && pc >= 0xfffffff007000000ull && pc < 0xfffffff00a800000ull) { c->e6_n = 1; c->e6_lr = c->x[30]; c->e6_x0 = pc; memcpy(c->e6_reg, c->x, sizeof c->e6_reg); for (unsigned hi = 0; hi < 64; hi++) c->e6_hist[hi] = c->pc_hist[(c->pc_hist_i + A64_PC_HIST - 64 + hi) % A64_PC_HIST]; }  /* 0.4.370: first kernel-text 32-bit store of 6 to [xN,#84] (b_error = ENXIO); e6_x0 holds the store pc */
@@ -1437,6 +1512,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
         if (c->ct_on && (c->sp >> 14) == c->ct_sp_page) { if (pc != c->ct_last + 4 && c->ct_n < c->ct_cap && c->ct_n < 4096) c->ct_buf[c->ct_n++] = pc; c->ct_last = pc; if (++c->ct_cnt > c->ct_max || c->ct_n >= c->ct_cap) { c->ct_on = 0; c->ct_done = 1; } }
     }
     if (__builtin_expect(c->hle_pc != 0, 0) && pc == c->hle_pc && hle_try(c) > 0) return 1;
+    if (__builtin_expect(c->sha_pc != 0, 0) && pc == c->sha_pc && sha_try(c) > 0) return 1;
     if (__builtin_expect(c->jmp_pc != 0, 0) && pc == c->jmp_pc) { c->jmp_n++; c->pc = c->jmp_to; c->steps++; return 1; }
     return 0;
 }
@@ -2279,7 +2355,7 @@ static int jit_try(A64 *c, uint64_t limit) {
 uint64_t a64_cur_block_pc(const A64 *c) { const JBlk *b = (const JBlk *)c->jit_cur; return b ? b->pc : 0; }   /* XN_PHASE=2: where the native time goes (sampler, signal context) */
 static void wb_rebuild(A64 *c) {
     uint64_t l[] = { c->e6_pc ? 0xfffffff007ed1ca8ull : 0, c->nh_pc, c->nh_pc2, c->nh_pc3, c->cap_pc, c->hk_pc, c->wp_pc, c->wp_pc ? 0xfffffff0082e94dcull : 0, c->wp_pc ? 0xfffffff008075e48ull : 0, c->wp_pc ? 0xfffffff0082e9becull : 0,
-        c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->pp_pc, c->tr_pc, c->snap_pc, c->hist_pc, c->ctr_pc, c->hle_pc };
+        c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->pp_pc, c->tr_pc, c->snap_pc, c->hist_pc, c->ctr_pc, c->hle_pc, c->sha_pc };
     const int mw0 = c->mw_any;
     c->mw_any = (c->bh_hi && c->bh_n < 64) || (c->watch_hi && c->watch_n < 24) || (c->sw_hi && c->sw_n < 16) || (c->swb[0].hi && c->swb[0].n < 8) || (c->swb[1].hi && c->swb[1].n < 8);   /* 0.4.690: memory-watch recorders only while one can still record */
     if (mw0 != c->mw_any) { memset(c->tlb_tag, 0, sizeof c->tlb_tag); memset(c->tlb_hd, 0, sizeof c->tlb_hd); memset(c->tlb_hw, 0, sizeof c->tlb_hw); c->if_valid = false; }   /* watches switched on/off: refill the fast-path deltas */

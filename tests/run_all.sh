@@ -63,6 +63,10 @@ step "5c. HLE differential test: kernel video-console glyph painter, compiled co
 gcc -O2 -w -I"$C" -I"$ROOT/tests/fuzz" -o "$T/hlefuzz" "$ROOT/tests/fuzz/hlefuzz.c" "$C/arm64.c" -lm \
   && "$T/hlefuzz" "${HLEFUZZ_CASES:-40000}" 1 2>&1 | tee "$T/hlefuzz.out"
 grep -q "mismatches 0$" "$T/hlefuzz.out" || { fail=1; echo "!!! FAILED: hlefuzz"; }
+step "5d. HLE differential test: kernel SHA-256 block function, compiled code vs C replacement"
+gcc -O2 -w -I"$C" -I"$ROOT/tests/fuzz" -o "$T/hlesha" "$ROOT/tests/fuzz/hlesha.c" "$C/arm64.c" -lm \
+  && "$T/hlesha" "${HLESHA_CASES:-6000}" 1 2>&1 | tee "$T/hlesha.out"
+grep -q "mismatches 0$" "$T/hlesha.out" || { fail=1; echo "!!! FAILED: hlesha"; }
 
 if command -v javac >/dev/null 2>&1; then
   step "6. JNI glue from a plain JVM (same C sources as the APK)"
