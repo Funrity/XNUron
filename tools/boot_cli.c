@@ -64,6 +64,11 @@ int main(int argc, char **argv) {
         for (uint64_t o = 1; o + n + 1 < LEN; o++) { if (img[o - 1] != 0 || memcmp(img + o, str, n) || img[o + n] != 0) continue; uint64_t sva = KV + o; fprintf(stderr, "[fstr] %s @ %llx\n", str, (unsigned long long)(sva & 0xfffffffffull));
           for (uint64_t c = 0; c + 4 <= LEN; c += 4) { uint32_t w; memcpy(&w, img + c, 4); if ((w & 0x9f000000u) != 0x90000000u) continue; int rd = w & 31; int64_t im = (((int64_t)((w >> 5) & 0x7ffff) << 2) | ((w >> 29) & 3)); if (im & 0x100000) im -= 0x200000; uint64_t pg = ((KV + c) & ~0xfffull) + ((uint64_t)im << 12); if (pg != (sva & ~0xfffull)) continue;
             for (int q = 1; q <= 6 && c + 4 * (uint64_t)(q + 1) <= LEN; q++) { uint32_t x; memcpy(&x, img + c + 4 * q, 4); if ((x & 0xffc003e0u) == (0x91000000u | ((uint32_t)rd << 5)) && ((x >> 10) & 0xfff) == (sva & 0xfff)) { fprintf(stderr, "[fxref] %s %llx\n", str, (unsigned long long)((KV + c + 4 * q) & 0xfffffffffull)); break; } } } } } }
+    { /* 0.4.763 diagnostic (changes nothing): XN_FINDBL="813f8c0,..." lists every bl/b instruction in the kernel image that targets 0xfffffff0<hex> ("[fbl] <target> <va of the caller instruction> bl|b") */
+      const char *fb = getenv("XN_FINDBL"); const uint64_t KB = 0x801004000ull, KV = 0xfffffff007004000ull, LEN = 0x3000000ull;
+      const uint8_t *img = fb ? a64m_ram_at(m, KB, LEN) : NULL;
+      while (img && fb && *fb) { char *e; uint64_t t = 0xfffffff000000000ull | strtoull(fb, &e, 16); fb = *e == ',' ? e + 1 : e;
+        for (uint64_t c = 0; c + 4 <= LEN; c += 4) { uint32_t w; memcpy(&w, img + c, 4); if ((w & 0x7c000000u) != 0x14000000u) continue; int64_t im = w & 0x3ffffff; if (im & 0x2000000) im -= 0x4000000; if (KV + c + (uint64_t)(im * 4) == t) fprintf(stderr, "[fbl] %llx %llx %s\n", (unsigned long long)(t & 0xfffffffffull), (unsigned long long)((KV + c) & 0xfffffffffull), (w >> 31) ? "bl" : "b"); } } }
     if (getenv("XN_ISAMPLE")) a64_ihist = calloc(1u << 20, sizeof(uint32_t));
     if (getenv("XN_PHASE")) {   /* 0.4.754: where the wall time goes: SIGPROF every ms, counted by the phase the run loop was in */
         static const char *nm[6] = { "outside-run", "dispatch", "native", "interp", "compile", "hle" };
