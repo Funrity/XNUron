@@ -103,7 +103,7 @@ static void a_addoff(JAA *a, int rd, uint32_t off) {   /* rd = x19 + off */
 }
 /* ---- block compiler state -------------------------------------------------------------------------------------- */
 typedef struct { int at, ret; unsigned pend; uint32_t w; uint64_t ppc; } JAMiss;
-typedef struct { JAA a; const A64 *c; uint64_t pb; int mmu; unsigned pend; uint64_t cur_ppc; uint32_t cur_w; int hk; uint64_t wpc[4]; JAMiss miss[640]; int nmiss; int nw; uint64_t wlo[5], whi[5]; uint64_t tp[2]; int nl; int lk[2]; int ex[8]; int nex; int body; uint64_t *vc; } JA;
+typedef struct { int lit_at[4]; uint64_t lit_v[4]; int nlit; JAA a; const A64 *c; uint64_t pb; int mmu; unsigned pend; uint64_t cur_ppc; uint32_t cur_w; int hk; uint64_t wpc[4]; JAMiss miss[640]; int nmiss; int nw; uint64_t wlo[5], whi[5]; uint64_t tp[2]; int nl; int lk[2]; int ex[8]; int nex; int body; uint64_t *vc; } JA;
 
 static void ga_ld(JA *x, int T, int r, int spok) {   /* guest register r into host register T */
     if (r == 31 && !spok) a_mov(&x->a, T, 31); else a_ldrx(&x->a, T, r == 31 ? A_SP_OFF : AO_X(r));
@@ -117,6 +117,11 @@ static void a_miss(JA *x, int kind, int a1, int a2) {   /* kind 0: b.cond a1; 1:
     int at = kind == 0 ? a_bcc(&x->a, a1) : kind == 1 ? a_cbz(&x->a, 0, a1, 1) : a_b(&x->a);
     (void)a2;
     x->miss[x->nmiss].at = at; x->miss[x->nmiss].pend = x->pend; x->miss[x->nmiss].ppc = x->cur_ppc; x->miss[x->nmiss].w = x->cur_w; x->miss[x->nmiss].ret = 0; x->nmiss++;
+}
+/* 0.4.762: a 64-bit constant (host pointer) loaded from a literal pool emitted after the block: one `ldr x,=lit` instead of up to four mov/movk */
+static void a_ldlit(JA *x, int rt, uint64_t v) {
+    if (x->nlit >= 4 || x->c->nolit) { a_movi(&x->a, rt, v); return; }
+    x->lit_at[x->nlit] = ahere(&x->a); x->lit_v[x->nlit++] = v; ae(&x->a, 0x58000000u | (uint32_t)rt);
 }
 static void a_epilogue(JA *x, int code) {
     if (code == 0) a_movz(&x->a, 0, 0, 0); else a_movz(&x->a, 0, (uint32_t)code, 0);
@@ -266,9 +271,9 @@ static void a_wb(JA *x, const JOp *o) { { /* x11 += imm, written back to rn (sp 
 static int ja_emit(JA *x, const JBlk *b, unsigned n) {
     JAA *a = &x->a;
     ae(a, 0xA9BF7BF3u); a_mov(a, 19, 0);   /* stp x19,x30,[sp,#-16]!; mov x19,x0 */
-    x->body = ahere(a);
+    x->nlit = 0; x->body = ahere(a);
     /* body = where direct links land: the checks the chain loop makes between blocks, done here. A failed check leaves with pc already = this block's pc. */
-    a_movi(a, 1, (uint64_t)(uintptr_t)x->vc); ae(a, 0xF9400021u);   /* ldr x1,[x1] */
+    a_ldlit(x, 1, (uint64_t)(uintptr_t)x->vc); ae(a, 0xF9400021u);   /* ldr x1,[x1] */
     a_ldrx(a, 2, (b->pc >> 63) ? AO_VERH : AO_VER); a_cmpr(a, 1, 2); x->ex[x->nex++] = a_bcc(a, AC_NE);
     a_ldrx(a, 1, AO_STEPS); a_movi(a, 3, n); a_addr(a, 1, 1, 3); a_ldrx(a, 2, AO_LIM); a_cmpr(a, 1, 2); x->ex[x->nex++] = a_bcc(a, AC_HI);   /* steps + n <= jit_lim */
     if (!x->c->nohist) {   /* 0.4.762: nohist (default; XN_PCHIST=1 turns it off) drops the per-block diagnostics (block counter + pc history ring) */
@@ -276,7 +281,7 @@ static int ja_emit(JA *x, const JBlk *b, unsigned n) {
     a_mem(a, 2, 1, 1, AO_HISTI); a_addi(a, 2, 1, 1); a_mem(a, 2, 0, 2, AO_HISTI); ae(a, 0x12002C21u);                                       /* w1 = i; i++ ; and w1,w1,#4095 */
     a_movi(a, 3, b->pc); a_addoff(a, 4, AO_HIST); ae(a, 0xF8217883u);                                                           /* str x3,[x4,x1,lsl#3] */
     }
-    a_movi(a, 1, (uint64_t)(uintptr_t)b); a_strx(a, 1, AO_CUR);                                                                          /* jit_cur = this block */
+    a_ldlit(x, 1, (uint64_t)(uintptr_t)b); a_strx(a, 1, AO_CUR);                                                                          /* jit_cur = this block */
     for (unsigned k = 0; k < n; k++) {
         const JOp *o = &b->op[k];
         const uint32_t w = b->w[k];

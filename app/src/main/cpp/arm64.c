@@ -2175,6 +2175,7 @@ static void jit_compile(A64 *c, JitSt *j, JBlk *b, uint64_t ws) {
         a_ldrx(a, 1, AO_STEPS); a_subi(a, 1, 1, m->pend + 1); a_strx(a, 1, AO_STEPS);
         int jm = a_b(a); a_patch(a, jm, m->ret);
     }
+    for (int k = 0; k < x->nlit; k++) { a_patch(&x->a, x->lit_at[k], ahere(&x->a)); ae(&x->a, (uint32_t)x->lit_v[k]); ae(&x->a, (uint32_t)(x->lit_v[k] >> 32)); }   /* literal pool */
     if (x->a.err) { j->nfail++; if (j->cmode == 1) ja_rw(j, 0); return; }
     size_t len = (size_t)((uint8_t *)x->a.p - (uint8_t *)x->a.base);
     if (getenv("XN_JIT_A64DUMP")) { fprintf(stderr, "A64BLK %#llx guest:", (unsigned long long)b->pc); for (unsigned t = 0; t < b->n; t++) fprintf(stderr, " %08x", b->w[t]); fprintf(stderr, "\nA64CODE"); for (const uint32_t *q = x->a.base; q < x->a.p; q++) fprintf(stderr, " %08x", *q); fprintf(stderr, "\n"); }
