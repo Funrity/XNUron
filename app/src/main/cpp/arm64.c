@@ -1493,20 +1493,21 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
             uint64_t r = c->x[0]; c->nh_rets[c->nh_step < 4 ? c->nh_step : 3] = r; memcpy(c->x, c->nh_save, sizeof c->nh_save); c->sp = c->nh_sp; c->nh_infl = 0;
             if (c->nh_step == 0) c->nh_ret = r;
             if (c->nh_step == 5) { c->nh_obj = r; if (!r) c->nh_step = 98; }
-            if (c->nh_step >= 5 && c->nh_step < 10) c->nh_mrets[c->nh_step - 5] = r;
+            if (c->nh_step == 10) { c->nh_obj2 = r; if (!r) c->nh_step = 98; }
+            if (c->nh_step >= 5 && c->nh_step < 16) c->nh_mrets[c->nh_step - 5] = r;
             if (c->nh_step == 1) { c->nh_dev = (uint32_t)r; uint64_t q = 0; if ((int32_t)r >= 0 && !rt_rd(c, 0xfffffff00912e490ull + 0x30ull * (c->nh_dev & 0xffffff) + 24, &q)) c->nh_cdev = (uint32_t)q; else c->nh_step = 99; }
             if (c->nh_step < 99) c->nh_step++; }
-        if (!c->nh_infl && c->nh_step == 10 && c->nh_obj && !c->nh_patched) {   /* 0.4.765 MODELLED: the IOKit matching thread never finishes the ANS2 job (provider and media stay Registered|FirstPublish = 0xa, never Matched), so IOServiceGetMatchingService (copyExistingServices(kIOServiceMatchedState)) finds nothing; set kIOServiceMatchedState (0x4) in the media's __state[0] (+72) by hand */
-            uint64_t pa; uint64_t va = c->nh_obj + 72; c->nh_patched = 1;
-            if (MMU_ON(c) ? xlate(c, va, &pa) < 0 : (pa = va, 1)) { uint8_t *pp = ptr(c, pa, 4); if (pp) { uint32_t v; memcpy(&v, pp, 4); v |= 4u; memcpy(pp, &v, 4); c->nh_patched = 2; } } }
-        if (!c->nh_infl && c->nh_step >= 10 && pc == c->nh_pc && c->nh_pfail) { c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /* 0.4.766 MODELLED: AppleANS2NVMeController::probe returns NULL (probe failed) so the IOKit matching job ends and the busy count drops (restored's io_service_wait_quiet returns); the real probe/start would wait for ANS hardware forever */
-        if (!c->nh_infl && c->nh_step < 10) {
+        if (!c->nh_infl && c->nh_step == 16 && c->nh_obj && !c->nh_patched) {   /* 0.4.765 MODELLED: the IOKit matching thread never finishes the ANS2 job (provider and media stay Registered|FirstPublish = 0xa, never Matched), so IOServiceGetMatchingService (copyExistingServices(kIOServiceMatchedState)) finds nothing; set kIOServiceMatchedState (0x4) in the media's __state[0] (+72) by hand */
+            c->nh_patched = 1; for (int k = 0; k < 2; k++) { uint64_t pa; uint64_t va = (k ? c->nh_obj2 : c->nh_obj) + 72; if (!va || va == 72) continue;
+            if (MMU_ON(c) ? xlate(c, va, &pa) < 0 : (pa = va, 1)) { uint8_t *pp = ptr(c, pa, 4); if (pp) { uint32_t v; memcpy(&v, pp, 4); v |= 4u; memcpy(pp, &v, 4); c->nh_patched++; } } } }
+        if (!c->nh_infl && c->nh_step >= 16 && pc == c->nh_pc && c->nh_pfail) { c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /* 0.4.766 MODELLED: AppleANS2NVMeController::probe returns NULL (probe failed) so the IOKit matching job ends and the busy count drops (restored's io_service_wait_quiet returns); the real probe/start would wait for ANS hardware forever */
+        if (!c->nh_infl && c->nh_step < 16) {
             uint64_t fn = 0, a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0; int go = 0, zstk = 0; const char *nm = NULL;
             if (c->nh_step == 0) { uint64_t vt = 0; if (c->nh_n == 0 && c->x[1] != 0 && pc != c->nh_pc3) { if (!rt_rd(c, c->x[1], &vt) && !rt_rd(c, vt + 200, &fn) && (fn >> 32) == 0xfffffff0ull && !(fn & 3)) { c->nh_n = 1; c->nh_fn = fn; c->nh_prov = c->x[1]; a0 = c->x[1]; a1 = c->nh_key; a2 = c->nh_val; go = 1; } else { c->nh_vt_ok = -1; c->nh_fn = fn; c->nh_prov = vt; c->nh_step = c->nh_disk ? 1 : 4; } } else c->nh_step = c->nh_disk ? 1 : 4; }
             if (c->nh_step == 1 && !go) { uint64_t q = 0; if (c->nh_disk && !rt_rd(c, 0xfffffff00912e490ull + 8, &q) && ((q >> 32) & 1)) { c->nh_mdready = 1; fn = c->nh_mdevadd; a0 = (uint64_t)(int64_t)-1; a1 = c->nh_disk_pa >> 12; a2 = c->nh_disk_pages; a3 = 1; go = 1; } else c->nh_mdready = c->nh_disk ? -1 : 0; }
             if (c->nh_step == 2 && !go) { fn = c->nh_devfs; a0 = c->nh_dev; a1 = 1; a2 = 0; a3 = 5; a4 = 0x180; nm = "disk0"; go = 1; }
             if (c->nh_step == 3 && !go) { fn = c->nh_devfs; a0 = c->nh_cdev; a1 = 0; a2 = 0; a3 = 5; a4 = 0x180; nm = "rdisk0"; go = 1; }
-            if (c->nh_step == 4 && !go) { if (c->nh_prov && c->nh_fn && c->nh_key2) { fn = c->nh_fn; a0 = c->nh_prov; a1 = c->nh_key2; nm = "disk0"; go = 1; } else c->nh_step = c->nh_media && c->nh_prov ? 5 : 10; }   /* 0.4.704: setProperty(nub, "BSD Name", "disk0") so that IOBSDNameMatching("disk0") finds a service */
+            if (c->nh_step == 4 && !go) { if (c->nh_prov && c->nh_fn && c->nh_key2) { fn = c->nh_fn; a0 = c->nh_prov; a1 = c->nh_key2; nm = "disk0"; go = 1; } else c->nh_step = c->nh_media && c->nh_prov ? 5 : 16; }   /* 0.4.704: setProperty(nub, "BSD Name", "disk0") so that IOBSDNameMatching("disk0") finds a service */
             /* 0.4.764 MODELLED IOMedia chain (ASSUMPTION): IOMedia::MetaClass::alloc -> IOMedia::init(base 0, size, block 4096, attrs 0, whole 1, writable 1, hint 0, props 0) -> [vt+856](media, provider) (attach, slot found from the platform-nub code at 0x80be1a4) -> setProperty(media,"BSD Name","disk0") -> registerService(media, 0) = [vt+664]. Real path: the NVMe driver publishes it. */
             if (c->nh_step >= 5 && c->nh_step < 10 && !go) {
                 uint64_t vt = 0, f = 0; const uint64_t sz = c->nh_disk_pages << 12;
@@ -1518,9 +1519,20 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
                 else if (c->nh_step == 9) { if (!rt_rd(c, vt + 664, &f)) { fn = f; a0 = c->nh_obj; a1 = 0; go = 1; } else c->nh_step = 99; }
                 if (fn && (fn >> 32) != 0xfffffff0ull) { go = 0; c->nh_step = 99; }
             }
+            /* 0.4.770 MODELLED child media: the partition restored's ramrod_probe_media looks for under disk0 (Content Hint = APFS container GUID 7C3457EF-0000-11AA-AA11-00306543ECAC, BSD Name disk0s1, not whole), same alloc/init/attach/setProperty/register sequence, attached to the disk0 media */
+            if (c->nh_step >= 10 && c->nh_step < 16 && !go) {
+                uint64_t vt = 0, f = 0; const uint64_t sz = c->nh_disk_pages << 12;
+                if (c->nh_step == 10) { fn = 0xfffffff00813e260ull; a0 = 0; go = 1; }
+                else if (!c->nh_obj2 || rt_rd(c, c->nh_obj2, &vt)) c->nh_step = 99;
+                else if (c->nh_step == 11) { fn = 0xfffffff00813f8c0ull; a0 = c->nh_obj2; a1 = 0x100000; a2 = sz - 0x200000; a3 = 4096; a4 = 0; a5 = 0; a6 = 1; go = 1; zstk = 1; nm = "7C3457EF-0000-11AA-AA11-00306543ECAC"; }
+                else if (c->nh_step == 12) { if (!rt_rd(c, vt + 856, &f)) { fn = f; a0 = c->nh_obj2; a1 = c->nh_obj; go = 1; } else c->nh_step = 99; }
+                else if (c->nh_step == 13) { if (c->nh_key2 && !rt_rd(c, vt + 200, &f)) { fn = f; a0 = c->nh_obj2; a1 = c->nh_key2; nm = "disk0s1"; go = 1; } else c->nh_step = 14; }
+                else if (c->nh_step == 14) { if (!rt_rd(c, vt + 664, &f)) { fn = f; a0 = c->nh_obj2; a1 = 0; go = 1; } else c->nh_step = 99; }
+                if (fn && (fn >> 32) != 0xfffffff0ull) { go = 0; c->nh_step = 99; }
+            }
             if (go) {
                 memcpy(c->nh_save, c->x, sizeof c->nh_save); c->nh_sp = c->sp; c->nh_csp = c->sp - 0x400; c->nh_infl = 1;
-                if (nm) { uint64_t sa = c->sp - 0x200, pa; if (!MMU_ON(c) || xlate(c, sa, &pa) < 0) { if (!MMU_ON(c)) pa = sa; uint8_t *pp = ptr(c, pa, 48); if (pp) { memset(pp, 0, 48); memcpy(pp, nm, strlen(nm)); } } if (c->nh_step == 4 || c->nh_step == 8) a2 = sa; else if (c->nh_step == 6) a7 = sa; else a5 = sa; }
+                if (nm) { uint64_t sa = c->sp - 0x200, pa; if (!MMU_ON(c) || xlate(c, sa, &pa) < 0) { if (!MMU_ON(c)) pa = sa; uint8_t *pp = ptr(c, pa, 48); if (pp) { memset(pp, 0, 48); memcpy(pp, nm, strlen(nm)); } } if (c->nh_step == 4 || c->nh_step == 8 || c->nh_step == 13) a2 = sa; else if (c->nh_step == 6 || c->nh_step == 11) a7 = sa; else a5 = sa; }
                 c->x[0] = a0; c->x[1] = a1; c->x[2] = a2; c->x[3] = a3; c->x[4] = a4; c->x[5] = a5; c->x[6] = a6; c->x[7] = a7; c->x[30] = pc; c->sp = c->nh_csp;
                 if (zstk) { uint64_t pa; if (!MMU_ON(c) || xlate(c, c->nh_csp, &pa) < 0) { if (!MMU_ON(c)) pa = c->nh_csp; uint8_t *pp = ptr(c, pa, 8); if (pp) memset(pp, 0, 8); } } c->pc = fn; c->steps++; return 1; }
         }
