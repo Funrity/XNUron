@@ -1135,7 +1135,7 @@ A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
       static const char k1[] = "\0AppleNANDStatus", k2[] = "\0Ready", k3[] = "\0BSD Name"; uint64_t va1 = 0, va2 = 0, va3 = 0;
       for (size_t o = 0; o + 20 < klen && !(va1 && va2 && va3); o++) { int w1 = !va1 && !memcmp(kern + o, k1, sizeof k1), w2 = !va2 && !memcmp(kern + o, k2, sizeof k2), w3 = !va3 && !memcmp(kern + o, k3, sizeof k3); if (!w1 && !w2 && !w3) continue;
         for (int q = 0; q < mo.nseg; q++) { const A64Seg *g = &mo.seg[q]; if (mo.slice_off + g->fileoff <= o + 1 && o + 1 < mo.slice_off + g->fileoff + g->filesize) { uint64_t va = g->vmaddr + (o + 1 - mo.slice_off - g->fileoff); if (w1) va1 = va; else if (w2) va2 = va; else va3 = va; break; } } }
-      if (va1 && va2) { A64 *cc = a64m_cpu(m); cc->nh_pc = 0xfffffff008cbf7d8ull; cc->nh_key = va1; cc->nh_val = va2; cc->nh_key2 = va3;
+      if (va1 && va2) { A64 *cc = a64m_cpu(m); cc->nh_media = getenv("XN_NOMEDIA") == NULL; cc->nh_pc = 0xfffffff008cbf7d8ull; cc->nh_key = va1; cc->nh_val = va2; cc->nh_key2 = va3;
         LOG("[boot] MODELLED (ASSUMPTION, NOT real): at the entry of AppleANS2NVMeController::probe (0xfffffff008cbf7d8) the emulator calls IORegistryEntry::setProperty(provider, \"AppleNANDStatus\" (string at 0x%llx), \"Ready\" (0x%llx)) once, directly (function taken from the provider's vtable slot +200, no PAC signing), so that restored finds an OSString status. The real driver sets it only after bringing up the ANS coprocessor, which is NOT emulated; there is no NAND behind it.\n", (unsigned long long)va1, (unsigned long long)va2); }
       else LOG("[boot] MODELLED AppleNANDStatus stand-in NOT installed: key/value strings not found in the kernelcache\n"); }
     free(kern);
