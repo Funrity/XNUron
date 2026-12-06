@@ -3338,3 +3338,10 @@ Same-job A/B 0.4.752 (нативный движок без HLE против с H
 - `gIOResources` — глобал 0xfffffff0091ba628 (объект в куче, его vtable 0x77e7548).
 - Слот IOService::attach пока не определён: у слотов 56–75 это функции работы с реестром (0x805aac0…0x806ea84), однозначной подписи attach/attachToParent по первым инструкциям нет. Нужна либо трассировка виртуальных вызовов, либо разбор кода, где ядро присоединяет объекты IOMedia (0x89dc… — это чтение свойств, не создание).
 - Диагностика `XN_PEEK` (слова ядра после прогона; `*` разыменовывает), `XN_FINDSTR`; вход `findbl` в boot.yml удалён (лимит 25 входов workflow_dispatch).
+
+## 0.4.764 — IOMedia disk0 (MODELLED), XN_TRACEPC
+- **Найден слот IOService::attach = 13-й слот после init: vtable+856 (слот 107)**; его платформенный код зовёт прямо перед registerService (+664). Подтверждено трассой XN_TRACEPC: для каждого nub — `init` (слот 73, +584) → `registerService` (слот 83, +664).
+- Диагностика `XN_TRACEPC=va,...` (в CI: `findstr=tp:va,...`) — печатает x0..x3/lr/шаги при заходе на перечисленные PC (до 60 раз на адрес). `findstr=bl:va` — поиск bl/b на цель (XN_FINDBL).
+- Цепочка (MODELLED, отключается `XN_NOMEDIA=1`), выполняется на входе ANS2::probe после старых шагов md1/devfs: `IOMedia::MetaClass::alloc` (0x813e260) → `IOMedia::init(0, размер диска, 4096, 0, whole=1, writable=1, 0, props=0)` (0x813f8c0) → `attach(провайдер)` (+856) → `setProperty("BSD Name","disk0")` (+200) → `registerService(0)` (+664). В CI все вызовы вернули успех, объект в куче (`[nand-media]`).
+- Эффект: у restored появился `stat /dev/disk0` (раньше 0 обращений), число SVC выросло 26k→53k; паника та же (Halt/Restart Timed Out) — restored идёт дальше, но не получает схему разделов.
+- Дальше: restored (ramrod_probe_media) ищет дочерние IOMedia с Content Hint «LightweightVolumeManager_Media» (iOS использует LwVM, не GPT) → нужны LwVM-заголовок на диске и дочерний IOMedia disk0s1 (+ APFS-контейнер), чтение/запись блоков через IOMedia (сейчас блочный доступ идёт через старые md1-узлы).
