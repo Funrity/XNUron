@@ -1508,7 +1508,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
                 uint64_t vt = 0, f = 0; const uint64_t sz = c->nh_disk_pages << 12;
                 if (c->nh_step == 5) { fn = 0xfffffff00813e260ull; a0 = 0; go = 1; }
                 else if (!c->nh_obj || rt_rd(c, c->nh_obj, &vt)) c->nh_step = 99;
-                else if (c->nh_step == 6) { fn = 0xfffffff00813f8c0ull; a0 = c->nh_obj; a1 = 0; a2 = sz; a3 = 4096; a4 = 0; a5 = 1; a6 = 1; a7 = 0; go = 1; zstk = 1; }
+                else if (c->nh_step == 6) { fn = 0xfffffff00813f8c0ull; a0 = c->nh_obj; a1 = 0; a2 = sz; a3 = 4096; a4 = 0; a5 = 1; a6 = 1; go = 1; zstk = 1; nm = "LightweightVolumeManager_Media"; }
                 else if (c->nh_step == 7) { if (!rt_rd(c, vt + 856, &f)) { fn = f; a0 = c->nh_obj; a1 = c->nh_prov; go = 1; } else c->nh_step = 99; }
                 else if (c->nh_step == 8) { if (c->nh_key2 && !rt_rd(c, vt + 200, &f)) { fn = f; a0 = c->nh_obj; a1 = c->nh_key2; nm = "disk0"; go = 1; } else c->nh_step = 9; }
                 else if (c->nh_step == 9) { if (!rt_rd(c, vt + 664, &f)) { fn = f; a0 = c->nh_obj; a1 = 0; go = 1; } else c->nh_step = 99; }
@@ -1516,7 +1516,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
             }
             if (go) {
                 memcpy(c->nh_save, c->x, sizeof c->nh_save); c->nh_sp = c->sp; c->nh_csp = c->sp - 0x400; c->nh_infl = 1;
-                if (nm) { uint64_t sa = c->sp - 0x200, pa; if (!MMU_ON(c) || xlate(c, sa, &pa) < 0) { if (!MMU_ON(c)) pa = sa; uint8_t *pp = ptr(c, pa, 8); if (pp) { memset(pp, 0, 8); memcpy(pp, nm, strlen(nm)); } } if (c->nh_step == 4 || c->nh_step == 8) a2 = sa; else a5 = sa; }
+                if (nm) { uint64_t sa = c->sp - 0x200, pa; if (!MMU_ON(c) || xlate(c, sa, &pa) < 0) { if (!MMU_ON(c)) pa = sa; uint8_t *pp = ptr(c, pa, 48); if (pp) { memset(pp, 0, 48); memcpy(pp, nm, strlen(nm)); } } if (c->nh_step == 4 || c->nh_step == 8) a2 = sa; else if (c->nh_step == 6) a7 = sa; else a5 = sa; }
                 c->x[0] = a0; c->x[1] = a1; c->x[2] = a2; c->x[3] = a3; c->x[4] = a4; c->x[5] = a5; c->x[6] = a6; c->x[7] = a7; c->x[30] = pc; c->sp = c->nh_csp;
                 if (zstk) { uint64_t pa; if (!MMU_ON(c) || xlate(c, c->nh_csp, &pa) < 0) { if (!MMU_ON(c)) pa = c->nh_csp; uint8_t *pp = ptr(c, pa, 8); if (pp) memset(pp, 0, 8); } } c->pc = fn; c->steps++; return 1; }
         }
