@@ -473,7 +473,7 @@ int main(int argc, char **argv) {
           unsigned cnt[sizeof nd / sizeof nd[0]] = { 0 };
           for (uint64_t pa8 = 0x800000000ull; pa8 < 0x900000000ull; pa8 += 0x100000) { uint8_t *q8 = a64m_ram_at(m, pa8, 0x100100); if (!q8) continue;
             for (uint32_t o = 0; o < 0x100000; o++) { for (unsigned k = 0; k < sizeof nd / sizeof nd[0]; k++) { size_t L = strlen(nd[k]); if (q8[o] != (uint8_t)nd[k][0] || memcmp(q8 + o, nd[k], L)) continue;
-                if (++cnt[k] <= 14) { char sb[620]; unsigned b0 = o >= 200 ? 200 : o; size_t cl = 0; for (unsigned z = 0; z < b0 + L + 300 && cl < 619; z++) { unsigned char ch = q8[o - b0 + z]; sb[cl++] = (ch >= 32 && ch < 127) ? (char)ch : '.'; } sb[cl] = 0;
+                if (++cnt[k] <= (k == 2 ? 3 : 14)) { char sb[2100]; unsigned b0 = o >= 200 ? 200 : o; size_t cl = 0; for (unsigned z = 0; z < b0 + L + (k == 2 ? 1900 : 300) && cl < 2099; z++) { unsigned char ch = q8[o - b0 + z]; sb[cl++] = (ch >= 32 && ch < 127) ? (char)ch : '.'; } sb[cl] = 0;
                   fprintf(stderr, "[rstr] \"%s\" at pa %llx: %s\n", nd[k], (unsigned long long)(pa8 + o), sb); } } } }
           for (unsigned k = 0; k < sizeof nd / sizeof nd[0]; k++) fprintf(stderr, "[rstr-count] \"%s\" = %u\n", nd[k], cnt[k]); }
         { /* 0.4.669 diagnostic (changes nothing): the DT property names RTBuddy::start reads into [+291],[+292],[+289],[+290],[+294],[+293],... and [+336] (adrp page 0x7516000 + offsets taken from the code at 0x82e8c9c..0x82e8e78) */
