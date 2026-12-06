@@ -1531,6 +1531,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
     }
     if (__builtin_expect(c->hle_pc != 0, 0) && pc == c->hle_pc && hle_try(c) > 0) return 1;
     if (__builtin_expect(c->sha_pc != 0, 0) && pc == c->sha_pc && sha_try(c) > 0) return 1;
+    if (__builtin_expect(c->ret0_pc != 0, 0) && pc == c->ret0_pc && i == 0xd503237fu) { c->ret0_hits++; c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /* 0.4.767 MODELLED: AppleSOCTuner::start waits forever for the "function-dispidle_ctrl" provider (blocks the IOKit matching thread, so nothing after it - IOMedia, IOMediaBSDClient - is ever matched); the helper (this, name) returns NULL at once, the driver logs REQUIRE failed and its start fails */
     if (__builtin_expect(c->trcp_n != 0, 0)) for (int k = 0; k < c->trcp_n; k++) if (pc == c->trcp[k] && c->trcp_hit[k] < 60) { c->trcp_hit[k]++; fprintf(stderr, "[tp] %llx x0=%llx x1=%llx x2=%llx x3=%llx lr=%llx st=%llu\n", (unsigned long long)(pc & 0xfffffffffull), (unsigned long long)c->x[0], (unsigned long long)c->x[1], (unsigned long long)c->x[2], (unsigned long long)c->x[3], (unsigned long long)c->x[30], (unsigned long long)c->steps); }
     if (__builtin_expect(c->jmp_pc != 0, 0) && pc == c->jmp_pc) { c->jmp_n++; c->pc = c->jmp_to; c->steps++; return 1; }
     return 0;
@@ -2375,7 +2376,7 @@ static int jit_try(A64 *c, uint64_t limit) {
 uint64_t a64_cur_block_pc(const A64 *c) { const JBlk *b = (const JBlk *)c->jit_cur; return b ? b->pc : 0; }   /* XN_PHASE=2: where the native time goes (sampler, signal context) */
 static void wb_rebuild(A64 *c) {
     uint64_t l[] = { c->e6_pc ? 0xfffffff007ed1ca8ull : 0, c->nh_pc, c->nh_pc2, c->nh_pc3, c->cap_pc, c->hk_pc, c->wp_pc, c->wp_pc ? 0xfffffff0082e94dcull : 0, c->wp_pc ? 0xfffffff008075e48ull : 0, c->wp_pc ? 0xfffffff0082e9becull : 0,
-        c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->pp_pc, c->tr_pc, c->snap_pc, c->hist_pc, c->ctr_pc, c->hle_pc, c->sha_pc };
+        c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->pp_pc, c->tr_pc, c->snap_pc, c->hist_pc, c->ctr_pc, c->hle_pc, c->sha_pc, c->ret0_pc };
     const int mw0 = c->mw_any;
     c->mw_any = (c->bh_hi && c->bh_n < 64) || (c->watch_hi && c->watch_n < 24) || (c->sw_hi && c->sw_n < 16) || (c->swb[0].hi && c->swb[0].n < 8) || (c->swb[1].hi && c->swb[1].n < 8);   /* 0.4.690: memory-watch recorders only while one can still record */
     if (mw0 != c->mw_any) { memset(c->tlb_tag, 0, sizeof c->tlb_tag); memset(c->tlb_hd, 0, sizeof c->tlb_hd); memset(c->tlb_hw, 0, sizeof c->tlb_hw); c->if_valid = false; }   /* watches switched on/off: refill the fast-path deltas */
