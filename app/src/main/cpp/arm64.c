@@ -1513,6 +1513,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
     }
     if (__builtin_expect(c->hle_pc != 0, 0) && pc == c->hle_pc && hle_try(c) > 0) return 1;
     if (__builtin_expect(c->sha_pc != 0, 0) && pc == c->sha_pc && sha_try(c) > 0) return 1;
+    if (__builtin_expect(c->trcp_n != 0, 0)) for (int k = 0; k < c->trcp_n; k++) if (pc == c->trcp[k] && c->trcp_hit[k] < 60) { c->trcp_hit[k]++; fprintf(stderr, "[tp] %llx x0=%llx x1=%llx x2=%llx x3=%llx lr=%llx st=%llu\n", (unsigned long long)(pc & 0xfffffffffull), (unsigned long long)c->x[0], (unsigned long long)c->x[1], (unsigned long long)c->x[2], (unsigned long long)c->x[3], (unsigned long long)c->x[30], (unsigned long long)c->steps); }
     if (__builtin_expect(c->jmp_pc != 0, 0) && pc == c->jmp_pc) { c->jmp_n++; c->pc = c->jmp_to; c->steps++; return 1; }
     return 0;
 }
@@ -2362,6 +2363,7 @@ static void wb_rebuild(A64 *c) {
     if (mw0 != c->mw_any) { memset(c->tlb_tag, 0, sizeof c->tlb_tag); memset(c->tlb_hd, 0, sizeof c->tlb_hd); memset(c->tlb_hw, 0, sizeof c->tlb_hw); c->if_valid = false; }   /* watches switched on/off: refill the fast-path deltas */
     memset(c->wb, 0, sizeof c->wb);
     for (unsigned k = 0; k < sizeof l / sizeof l[0]; k++) if (l[k]) c->wb[(l[k] >> 2) & 4095] = 1;
+    for (int k = 0; k < c->trcp_n; k++) c->wb[(c->trcp[k] >> 2) & 4095] = 1;   /* 0.4.764 XN_TRACEPC */
     { JitSt *j = c->jit; if (j && j->tab && memcmp(j->wbsave, c->wb, sizeof c->wb)) { memcpy(j->wbsave, c->wb, sizeof c->wb); memset(j->tab, 0, ((size_t)1 << JB_BITS) * sizeof(JBlk)); memset(c->icb, 0, sizeof c->icb); c->jit_ver++; c->jit_verh++; } }   /* hook set changed: blocks may contain a hook pc */
 }
 

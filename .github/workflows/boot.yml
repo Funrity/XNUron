@@ -128,7 +128,7 @@ jobs:
           [ "${{ inputs.jhist }}" = true ] && export XN_JIT_HIST=1
           [ -n "${{ inputs.hist_pc }}" ] && export XN_HIST_PC="${{ inputs.hist_pc }}"
           [ -n "${{ inputs.dumpfn }}" ] && export XN_DUMPFN="${{ inputs.dumpfn }}"
-          case "${{ inputs.findstr }}" in bl:*) export XN_FINDBL="${{ inputs.findstr }}"; XN_FINDBL="${XN_FINDBL#bl:}" ;; "") ;; *) export XN_FINDSTR="${{ inputs.findstr }}" ;; esac
+          case "${{ inputs.findstr }}" in tp:*) export XN_TRACEPC="${{ inputs.findstr }}"; XN_TRACEPC="${XN_TRACEPC#tp:}" ;; bl:*) export XN_FINDBL="${{ inputs.findstr }}"; XN_FINDBL="${XN_FINDBL#bl:}" ;; "") ;; *) export XN_FINDSTR="${{ inputs.findstr }}" ;; esac
           [ -n "${{ inputs.peek }}" ] && export XN_PEEK="${{ inputs.peek }}"
           if [ "${{ inputs.ab }}" = true ]; then
             if [ "${{ inputs.abref }}" = nohle ]; then REFENV="XN_NOHLE=1"; elif [ "${{ inputs.abref }}" = pchist ]; then REFENV="XN_PCHIST=1"; elif [ "${{ inputs.abref }}" = lit ]; then REFENV="XN_LIT=1"; elif [ "${{ inputs.abref }}" = nosha ]; then REFENV="XN_NOSHA=1"; elif [ "${{ inputs.abref }}" = calldiag ]; then REFENV="XN_CALLDIAG=1"; elif [ "${{ inputs.abref }}" = noic ]; then REFENV="XN_NOIC=1"; elif [ "${{ inputs.abref }}" = nosplit ]; then REFENV="XN_NOSPLIT=1"; elif [ "${{ inputs.abref }}" = nofasttlb ]; then REFENV="XN_NOFASTTLB=1"; elif [ "${{ inputs.abref }}" = scan ]; then REFENV="XN_JITSCAN=1"; elif [ "${{ inputs.abref }}" = thr4 ]; then REFENV="XN_JIT_THR=4"; elif [ "${{ inputs.abref }}" = thr8 ]; then REFENV="XN_JIT_THR=8"; else REFENV="XN_NOJIT=1 XN_NOHLE=1"; fi

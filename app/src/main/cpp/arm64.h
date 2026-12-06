@@ -125,6 +125,7 @@ typedef struct {
     uint64_t bt_pc, bt_target, bt_save[19], bt_sp; unsigned bt_n; uint64_t bt_obj;   /* 0.4.675 MODELLED one-shot call 'boot request' with register save/restore (see arm64.c) */   /* 0.4.414 MODELLED one-shot call */
     /* 0.4.645 diagnostic (changes nothing): control-flow trace of ONE call. Armed when pc==ct_arm_pc and the qword at [x0+ct_off] has low 24 bits ct_val; then records the start of every straight-line run on the same 16 KB stack (the calling thread only) up to ct_cap entries / ct_max instructions */
     uint64_t ct_arm_pc, ct_off, ct_val, ct_last, ct_sp_page, ct_cnt, ct_max; unsigned ct_on, ct_done, ct_n, ct_cap; uint64_t ct_buf[4096];
+    uint64_t trcp[32]; int trcp_n, trcp_hit[32];   /* 0.4.764 XN_TRACEPC diagnostic */
     uint64_t sha_pc, sha_calls, sha_decl, sha_saved; int sha_st;   /* 0.4.761 HLE of the kernel SHA-256 block function */
     uint64_t hle_pc; int hle_st; uint64_t hle_k[8]; uint64_t hle_calls, hle_decl, hle_saved;   /* 0.4.752 HLE: native replacement of the kernel's video-console glyph painter (entry pc = hle_pc); hle_st 0 unchecked / 1 verified / 2 refused */
     uint64_t jmp_pc, jmp_to; unsigned jmp_n;   /* 0.4.378 MODELLED redirect: when pc==jmp_pc the instruction is NOT executed and execution continues at jmp_to */
