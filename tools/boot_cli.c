@@ -69,6 +69,10 @@ int main(int argc, char **argv) {
       const uint8_t *img = fb ? a64m_ram_at(m, KB, LEN) : NULL;
       while (img && fb && *fb) { char *e; uint64_t t = 0xfffffff000000000ull | strtoull(fb, &e, 16); fb = *e == ',' ? e + 1 : e;
         for (uint64_t c = 0; c + 4 <= LEN; c += 4) { uint32_t w; memcpy(&w, img + c, 4); if ((w & 0x7c000000u) != 0x14000000u) continue; int64_t im = w & 0x3ffffff; if (im & 0x2000000) im -= 0x4000000; if (KV + c + (uint64_t)(im * 4) == t) fprintf(stderr, "[fbl] %llx %llx %s\n", (unsigned long long)(t & 0xfffffffffull), (unsigned long long)((KV + c) & 0xfffffffffull), (w >> 31) ? "bl" : "b"); } } }
+    { /* 0.4.769 diagnostic (changes nothing): XN_FINDMIG=2800 lists 8-aligned qwords of the kernel image whose low half is the given MIG subsystem start id and whose high half (end id) is within +400 ("[fmig] <va> end=<n>"); the routine table follows at +24 */
+      const char *fm = getenv("XN_FINDMIG"); const uint64_t KB = 0x801004000ull, KV = 0xfffffff007004000ull, LEN = 0x3000000ull;
+      const uint8_t *img = fm ? a64m_ram_at(m, KB, LEN) : NULL;
+      if (img) { uint32_t st0 = (uint32_t)strtoul(fm, 0, 10); for (uint64_t o = 0; o + 8 <= LEN; o += 8) { uint64_t w; memcpy(&w, img + o, 8); if ((uint32_t)w == st0 && (w >> 32) > st0 && (w >> 32) < st0 + 400) fprintf(stderr, "[fmig] %llx end=%u\n", (unsigned long long)(KV + o), (unsigned)(w >> 32)); } } }
     if (getenv("XN_ISAMPLE")) a64_ihist = calloc(1u << 20, sizeof(uint32_t));
     if (getenv("XN_PHASE")) {   /* 0.4.754: where the wall time goes: SIGPROF every ms, counted by the phase the run loop was in */
         static const char *nm[6] = { "outside-run", "dispatch", "native", "interp", "compile", "hle" };
