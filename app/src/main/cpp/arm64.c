@@ -1448,6 +1448,7 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
             else { ds_rw(c, off + done, tmp, rl, 0); if (hle_wrbuf(c, ra, tmp, rl)) ok = 0; }
             free(tmp); done += rl; }
         if (ok && done != len) ok = 0; }
+    if (!ok && c->io_fail < 4) fprintf(stderr, "[io-hle] fail med=%llx start=%llx d=%llx size=%llx base=%llx len=%llx rarr=%llx rcnt=%llx comp=%llx\n", (unsigned long long)med, (unsigned long long)start, (unsigned long long)d, (unsigned long long)size, (unsigned long long)base, (unsigned long long)len, (unsigned long long)rarr, (unsigned long long)rcnt, (unsigned long long)comp);
     if (!ok) { c->io_fail++; c->x[0] = 0xe00002bcull; c->pc = lr; c->steps++; return 1; }
     if (wr) c->io_wr += len; else c->io_rd += len;
     uint64_t tgt = 0, act = 0, par = 0;
