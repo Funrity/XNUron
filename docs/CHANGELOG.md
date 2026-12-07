@@ -3367,3 +3367,8 @@ Same-job A/B 0.4.752 (нативный движок без HLE против с H
 - 0.4.771: IOMedia read/write error hook (0xe00002bc) instead of a kernel panic on a non-IOStorage provider.
 - 0.4.772: MODELLED IOMedia::read/write HLE with a sparse 4 KiB-block store (zeros for untouched LBAs, all-zero writes to unwritten blocks are not stored); completion action is called via guest re-entry. Disable with XN_NOIOHLE=1.
 - 0.4.772 result (CI run 47776762099): 5 IOMedia reads (20 KiB) served by the HLE, 0 failures; restored now passes ramrod_probe_media and update_root_mount and stops at enable_usb_connections (AppleUSBDeviceMux missing) -> EXIT(1)[REBOOT]. Next barrier: USB (postponed), NVRAM set errors, SEP.
+
+## 0.4.773 (MODELLED NVRAM)
+- IODTNVRAM (options node) existed but its _ofDict ([+192]) and record ([+224]) were never created (the NVRAM controller is never registered), so setProperty returned false -> "nvram: Error setting variable ... general error". HLE at setProperty (0x80c8c60) creates both via guest calls (OSDictionary::withCapacity 0x80157fc, kalloc_canblock 0x7a554b8) and syncOFVariables (0x80c6170) returns success without a flash image. Disable: XN_NONVRAM=1.
+- Result (CI 47829105098): "Error setting variable" 126 -> 0; restored reaches enable_usb 2.7 minutes of guest time earlier. Variables live in _ofDict only (not persisted).
+- diag: [exc-last] ring of the last 8 exceptions; [tp] also prints x8/x9/x22.
