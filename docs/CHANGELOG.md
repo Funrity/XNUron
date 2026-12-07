@@ -3366,3 +3366,4 @@ Same-job A/B 0.4.752 (нативный движок без HLE против с H
 - 0.4.770: child media disk0s1 (APFS container hint) under disk0; restored recognises "device is APFS formatted".
 - 0.4.771: IOMedia read/write error hook (0xe00002bc) instead of a kernel panic on a non-IOStorage provider.
 - 0.4.772: MODELLED IOMedia::read/write HLE with a sparse 4 KiB-block store (zeros for untouched LBAs, all-zero writes to unwritten blocks are not stored); completion action is called via guest re-entry. Disable with XN_NOIOHLE=1.
+- 0.4.772 result (CI run 47776762099): 5 IOMedia reads (20 KiB) served by the HLE, 0 failures; restored now passes ramrod_probe_media and update_root_mount and stops at enable_usb_connections (AppleUSBDeviceMux missing) -> EXIT(1)[REBOOT]. Next barrier: USB (postponed), NVRAM set errors, SEP.
