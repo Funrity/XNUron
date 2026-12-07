@@ -1593,15 +1593,21 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
     if (__builtin_expect(c->hle_pc != 0, 0) && pc == c->hle_pc && hle_try(c) > 0) return 1;
     if (__builtin_expect(c->sha_pc != 0, 0) && pc == c->sha_pc && sha_try(c) > 0) return 1;
     if (__builtin_expect(c->ret0_pc != 0, 0) && pc == c->ret0_pc && i == 0xd503237fu) { c->ret0_hits++; c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /* 0.4.767 MODELLED: AppleSOCTuner::start waits forever for the "function-dispidle_ctrl" provider (blocks the IOKit matching thread, so nothing after it - IOMedia, IOMediaBSDClient - is ever matched); (the first attempt, a NULL from the waiting helper, made its REQUIRE macro panic) AppleSOCTuner::start (0x8836b20) is entered and returns false at once, so the driver just does not attach */
-    /* 0.4.773 MODELLED: IODTNVRAM::setProperty (0x80c8c60) with _ofDict ([this+192]) still NULL (the NVRAM controller is never registered here, so initOFVariables never ran) first creates the dictionary: guest call OSDictionary::withCapacity(1) (0x80157fc), result stored at [this+192], then the original call continues unchanged. */
+    /* 0.4.773 MODELLED: IODTNVRAM::setProperty (0x80c8c60) while _ofDict ([this+192]) is still NULL (the NVRAM controller is never registered here, so initOFVariables never ran) does what that function's prologue does, as guest calls on a scratch stack below sp:
+     * OSDictionary::withCapacity(1) (0x80157fc) -> [this+192], then kalloc_canblock(&16, 1, site 0x8f97b80) (0x7a554b8) -> a 16-byte record {0, 0, byte 11 = 0x22} -> [this+224] (the code at 0x80c8e54 reads byte 11 of it); then the original call continues unchanged. */
     if (__builtin_expect(c->nv_on != 0, 0) && pc == 0xfffffff0080c8c60ull) {
-        if (c->nv_st == 1 && c->x[30] == pc) {
-            uint64_t d = c->x[0]; c->nv_st = 2;
-            if (d && !hle_wrbuf(c, c->nv_sv[0] + 192, (uint8_t *)&d, 8)) c->nv_n++;
-            for (int k = 0; k < 4; k++) c->x[k] = c->nv_sv[k]; c->x[30] = c->nv_sv[4]; c->pc = pc; c->steps++; return 1;
+        if ((c->nv_st == 1 || c->nv_st == 3) && c->x[30] == pc) {
+            if (c->nv_st == 1) {
+                uint64_t d = c->x[0]; if (d && !hle_wrbuf(c, c->nv_sv[0] + 192, (uint8_t *)&d, 8)) c->nv_n++;
+                uint64_t sz = 16; if (d && !hle_wrbuf(c, c->sp + 8, (uint8_t *)&sz, 8)) { c->nv_st = 3; c->x[0] = c->sp + 8; c->x[1] = 1; c->x[2] = 0xfffffff008f97b80ull; c->x[30] = pc; c->pc = 0xfffffff007a554b8ull; c->steps++; return 1; }
+            } else {
+                uint64_t b = c->x[0]; uint8_t rec[16] = {0}; rec[11] = 0x22;
+                if (b && !hle_wrbuf(c, b, rec, 16)) { hle_wrbuf(c, c->nv_sv[0] + 224, (uint8_t *)&b, 8); c->nv_n += 1000; }
+            }
+            c->nv_st = 2; c->sp = c->nv_sv[5]; for (int k = 0; k < 4; k++) c->x[k] = c->nv_sv[k]; c->x[30] = c->nv_sv[4]; c->pc = pc; c->steps++; return 1;
         }
         if (c->nv_st == 0 && i == 0xd503237fu && c->x[30] != pc) { uint64_t dd = 1; if (!rt_rd(c, c->x[0] + 192, &dd) && dd == 0) {
-            for (int k = 0; k < 4; k++) c->nv_sv[k] = c->x[k]; c->nv_sv[4] = c->x[30]; c->nv_st = 1;
+            for (int k = 0; k < 4; k++) c->nv_sv[k] = c->x[k]; c->nv_sv[4] = c->x[30]; c->nv_sv[5] = c->sp; c->nv_st = 1; c->sp -= 0x400;
             c->x[0] = 1; c->x[30] = pc; c->pc = 0xfffffff0080157fcull; c->steps++; return 1; } }
         if (c->nv_st == 2) c->nv_st = 0;
     }
