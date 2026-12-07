@@ -1411,6 +1411,51 @@ static int hle_wrbuf(A64 *c, uint64_t va, const uint8_t *src, uint64_t len) {   
         src += k; va += k; len -= k; }
     return 0;
 }
+/* 0.4.772 MODELLED sparse block store behind the modelled disk0: 4 KiB blocks kept only once written (hash chains), zeros for everything else.
+ * IOMedia::read/write (new signature: this, client, byteStart, IOMemoryDescriptor*, IOStorageAttributes*, IOStorageCompletion*) are replaced by this HLE:
+ * bounds check against the media size ([this+168]) and base ([this+160]); the descriptor's kernel-virtual ranges (count [d+104], array [d+96], 16-byte {addr,len}, total length [d+80])
+ * are filled from / copied into the store; then completion->action(target, parameter, 0, bytes) is called (re-entering this hook as the return address) and the call returns 0. */
+typedef struct DsBlk { struct DsBlk *next; uint64_t lba; uint8_t d[4096]; } DsBlk;
+static DsBlk *ds_find(A64 *c, uint64_t lba, int create) {
+    if (!c->ds_tab) { if (!create) return NULL; c->ds_tab = calloc(4096, sizeof(DsBlk *)); if (!c->ds_tab) return NULL; }
+    DsBlk **hb = &((DsBlk **)c->ds_tab)[(lba * 0x9E3779B97F4A7C15ull) >> 52];
+    for (DsBlk *b = *hb; b; b = b->next) if (b->lba == lba) return b;
+    if (!create) return NULL;
+    DsBlk *b = calloc(1, sizeof *b); if (!b) return NULL; b->lba = lba; b->next = *hb; *hb = b; c->ds_n++; return b;
+}
+static void ds_rw(A64 *c, uint64_t off, uint8_t *buf, uint64_t len, int wr) {
+    while (len) { uint64_t lba = off >> 12; unsigned o = (unsigned)(off & 4095), k = 4096 - o; if (k > len) k = (unsigned)len;
+        if (wr) { int zero = 1; for (unsigned q = 0; q < k; q++) if (buf[q]) { zero = 0; break; } DsBlk *b = ds_find(c, lba, 0); if (!b && !zero) b = ds_find(c, lba, 1); if (b) memcpy(b->d + o, buf, k); }
+        else { DsBlk *b = ds_find(c, lba, 0); if (b) memcpy(buf, b->d + o, k); else memset(buf, 0, k); }
+        off += k; buf += k; len -= k; }
+}
+/* returns 1 when the hook consumed the step (pc/regs set) */
+static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
+    if (c->x[30] == pc) {   /* continuation after the completion action returned */
+        for (int k = 0; k < c->io_n; k++) if (c->io_sp[k] == c->sp) { c->x[0] = 0; c->pc = c->io_lr[k]; c->io_n--; c->io_sp[k] = c->io_sp[c->io_n]; c->io_lr[k] = c->io_lr[c->io_n]; c->steps++; return 1; }
+        c->x[0] = 0xe00002bcull; c->pc = c->x[30]; c->steps++; return 1;
+    }
+    c->io_calls++;
+    uint64_t med = c->x[0], start = c->x[2], d = c->x[3], comp = c->x[5], size = 0, base = 0, len = 0, rarr = 0, rcnt = 0, w = 0, lr = c->x[30];
+    int ok = !rt_rd(c, med + 168, &size) && !rt_rd(c, med + 160, &base) && !rt_rd(c, d + 80, &len) && !rt_rd(c, d + 96, &rarr) && !rt_rd(c, d + 104, &rcnt);
+    if (ok && (len == 0 || len > (16u << 20) || rcnt == 0 || rcnt > 16 || start + len < start || start + len > size)) ok = 0;
+    if (ok) { uint64_t done = 0, off = base + start;
+        for (uint64_t r = 0; r < rcnt && done < len && ok; r++) { uint64_t ra = 0, rl = 0; if (rt_rd(c, rarr + 16 * r, &ra) || rt_rd(c, rarr + 16 * r + 8, &rl)) { ok = 0; break; }
+            if (rl > len - done) rl = len - done;
+            if ((ra >> 36) != 0xfffffffeull && (ra >> 36) != 0xffffffffull) { ok = 0; break; }   /* kernel virtual only */
+            uint8_t *tmp = malloc(rl ? rl : 1); if (!tmp) { ok = 0; break; }
+            if (wr) { if (!hle_rdbuf(c, ra, tmp, rl)) ok = 0; else ds_rw(c, off + done, tmp, rl, 1); }
+            else { ds_rw(c, off + done, tmp, rl, 0); if (hle_wrbuf(c, ra, tmp, rl)) ok = 0; }
+            free(tmp); done += rl; }
+        if (ok && done != len) ok = 0; }
+    if (!ok) { c->io_fail++; c->x[0] = 0xe00002bcull; c->pc = lr; c->steps++; return 1; }
+    if (wr) c->io_wr += len; else c->io_rd += len;
+    uint64_t tgt = 0, act = 0, par = 0;
+    if (comp && !rt_rd(c, comp, &tgt) && !rt_rd(c, comp + 8, &act) && !rt_rd(c, comp + 16, &par) && (act >> 32) == 0xfffffff0ull && c->io_n < 8) {
+        c->io_sp[c->io_n] = c->sp; c->io_lr[c->io_n++] = lr;
+        c->x[0] = tgt; c->x[1] = par; c->x[2] = 0; c->x[3] = len; c->x[30] = pc; c->pc = act; c->steps++; return 1; }
+    (void)w; c->x[0] = 0; c->pc = lr; c->steps++; return 1;
+}
 static inline uint32_t sha_ror(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
 static void sha_compress(uint32_t s[8], const uint8_t *blk) {
     static const uint32_t K[64] = {
@@ -1546,6 +1591,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
     if (__builtin_expect(c->hle_pc != 0, 0) && pc == c->hle_pc && hle_try(c) > 0) return 1;
     if (__builtin_expect(c->sha_pc != 0, 0) && pc == c->sha_pc && sha_try(c) > 0) return 1;
     if (__builtin_expect(c->ret0_pc != 0, 0) && pc == c->ret0_pc && i == 0xd503237fu) { c->ret0_hits++; c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /* 0.4.767 MODELLED: AppleSOCTuner::start waits forever for the "function-dispidle_ctrl" provider (blocks the IOKit matching thread, so nothing after it - IOMedia, IOMediaBSDClient - is ever matched); (the first attempt, a NULL from the waiting helper, made its REQUIRE macro panic) AppleSOCTuner::start (0x8836b20) is entered and returns false at once, so the driver just does not attach */
+    if (__builtin_expect(c->io_on != 0, 0) && (pc == 0xfffffff00813ef0cull || pc == 0xfffffff00813f05cull) && (i == 0xd503237fu || c->x[30] == pc)) return io_rw_hook(c, pc, pc == 0xfffffff00813f05cull);
     if (__builtin_expect(c->er_n != 0, 0)) for (int k = 0; k < c->er_n; k++) if (pc == c->er_pc[k] && i == 0xd503237fu) { c->er_hits++; if (c->er_hits <= 40) fprintf(stderr, "[io] %llx x0=%llx x1=%llx x2=%llx x3=%llx x4=%llx x5=%llx lr=%llx\n", (unsigned long long)(pc & 0xfffffffffull), (unsigned long long)c->x[0], (unsigned long long)c->x[1], (unsigned long long)c->x[2], (unsigned long long)c->x[3], (unsigned long long)c->x[4], (unsigned long long)c->x[5], (unsigned long long)(c->x[30] & 0xfffffffffull)); if (c->er_hits <= 6) for (int o = 0; o < 2; o++) { uint64_t base = o ? c->x[5] : c->x[3], w; fprintf(stderr, "[io]  %s words:", o ? "completion" : "buffer"); for (int z = 0; z < 16; z++) { if (rt_rd(c, base + 8 * z, &w)) { fprintf(stderr, " ?"); } else fprintf(stderr, " %llx", (unsigned long long)w); } fprintf(stderr, "\n"); } c->x[0] = 0xe00002bcull; c->pc = c->x[30]; c->steps++; return 1; }   /* 0.4.771 MODELLED: IOMedia::read/write (+ attribute variants) fail with kIOReturnError at once: there is no storage provider under the modelled disk0, the partition schemes that probe the new media would otherwise call a non-IOStorage provider ("IOGMD: not wired for the IODMACommand" panic); the synchronous IOStorage::read returns the error without waiting for a completion */
     if (__builtin_expect(c->wq_on != 0, 0) && pc == 0xfffffff0080761f4ull && c->x[30] == 0xfffffff007b73e84ull) { c->wq_hits++; c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /* 0.4.769 MODELLED: the user-space MIG routine 2832 (_Xio_service_wait_quiet, stub 0x7b73de0 -> IOService::waitQuiet(ns) at 0x80761f4) returns kIOReturnSuccess at once: the IOKit matching workers wait for SoC "function-*" services this emulator never publishes, so the busy count never drops; kernel-internal waitForService calls are untouched */
     if (__builtin_expect(c->wf_on != 0, 0)) {   /* 0.4.768 MODELLED: the helper at 0x814a944 ends with waitForMatchingService(dict, UINT64_MAX): drivers (AppleSOCTuner and others) block the IOKit matching workers forever on services this emulator never publishes (function-*), the busy count never drops and restored's io_service_wait_quiet never returns. Poll instead (timeout 0); if nothing exists hand back IOResources so the driver's REQUIRE does not panic */

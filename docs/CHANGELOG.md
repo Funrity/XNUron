@@ -3361,3 +3361,8 @@ Same-job A/B 0.4.752 (нативный движок без HLE против с H
 - MIG-таблица iokit найдена по `XN_FINDMIG` (`findstr=mig:2800` в boot.yml): subsystem 0x77dced0, запись id 2832 → stub 0x7b73de0 = `_Xio_service_wait_quiet` → `IOService::waitQuiet(ns)` 0x80761f4. Перехват (MODELLED, `XN_NOWQ=1` отключает): вызов из этого stub (lr 0x7b73e84) сразу возвращает 0; внутренние waitForService драйверов не затронуты.
 - Результат: restored идёт дальше: «device partitioning scheme is GPT» → seputil --ping (SEP не загружен, отложено) → «unable to find update partition. no permanent media available to use!» → fsck_hfs без устройства → eject_ramdisk → EXIT(1)[REBOOT]. Паники Halt/Restart нет, прогон завершается на ~10.9G шагов.
 - Дальше: нужны дочерние IOMedia-разделы (GPT: «Update»/системный раздел с Content Hint/GUID и BSD Name disk0s1…), блочное чтение/запись через IOMedia (разреженное хранилище) и затем SEP.
+
+## 0.4.770–0.4.772 (MODELLED disk0)
+- 0.4.770: child media disk0s1 (APFS container hint) under disk0; restored recognises "device is APFS formatted".
+- 0.4.771: IOMedia read/write error hook (0xe00002bc) instead of a kernel panic on a non-IOStorage provider.
+- 0.4.772: MODELLED IOMedia::read/write HLE with a sparse 4 KiB-block store (zeros for untouched LBAs, all-zero writes to unwritten blocks are not stored); completion action is called via guest re-entry. Disable with XN_NOIOHLE=1.
