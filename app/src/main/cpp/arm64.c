@@ -1442,7 +1442,7 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
     if (ok) { uint64_t done = 0, off = base + start;
         for (uint64_t r = 0; r < rcnt && done < len && ok; r++) { uint64_t ra = 0, rl = 0; if (rt_rd(c, rarr + 16 * r, &ra) || rt_rd(c, rarr + 16 * r + 8, &rl)) { ok = 0; break; }
             if (rl > len - done) rl = len - done;
-            if ((ra >> 36) != 0xfffffffeull && (ra >> 36) != 0xffffffffull) { ok = 0; break; }   /* kernel virtual only */
+            if ((ra >> 48) != 0xffffull) { ok = 0; break; }   /* kernel virtual only */
             uint8_t *tmp = malloc(rl ? rl : 1); if (!tmp) { ok = 0; break; }
             if (wr) { if (!hle_rdbuf(c, ra, tmp, rl)) ok = 0; else ds_rw(c, off + done, tmp, rl, 1); }
             else { ds_rw(c, off + done, tmp, rl, 0); if (hle_wrbuf(c, ra, tmp, rl)) ok = 0; }
