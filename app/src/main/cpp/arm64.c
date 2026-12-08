@@ -1543,6 +1543,8 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
             if (c->nh_step == 10) { c->nh_obj2 = r; if (!r) c->nh_step = 98; }
             if (c->nh_step >= 5 && c->nh_step < 16) c->nh_mrets[c->nh_step - 5] = r;
             if (c->nh_step >= 20 && c->nh_step < 30) c->ub_r[c->nh_step - 20] = r;
+            if (c->nh_step == 21 && !r) c->nh_step = 98;
+            if (c->nh_step == 24 && c->ub_r[1]) { uint64_t pa, va = c->ub_r[1] + 72; if (MMU_ON(c) ? xlate(c, va, &pa) < 0 : (pa = va, 1)) { uint8_t *pp = ptr(c, pa, 4); if (pp) { uint32_t v; memcpy(&v, pp, 4); v |= 4u; memcpy(pp, &v, 4); c->ub_matched = 1; } } }   /* MODELLED: mark the USB mux service Matched (no real IOUSB stack drives the matching) */
             if (c->nh_step == 1) { c->nh_dev = (uint32_t)r; uint64_t q = 0; if ((int32_t)r >= 0 && !rt_rd(c, 0xfffffff00912e490ull + 0x30ull * (c->nh_dev & 0xffffff) + 24, &q)) c->nh_cdev = (uint32_t)q; else c->nh_step = 99; }
             if (c->nh_step < 99) c->nh_step++; }
         if (!c->nh_infl && c->nh_step == 15) c->nh_step = 16;
@@ -1581,7 +1583,14 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
                 else if (c->nh_step == 14) { if (!rt_rd(c, vt + 664, &f)) { fn = f; a0 = c->nh_obj2; a1 = 0; go = 1; } else c->nh_step = 99; }
                 if (fn && (fn >> 32) != 0xfffffff0ull) { go = 0; c->nh_step = 99; }
             }
-            if (c->nh_step >= 20 && c->nh_step < 30 && !go) { if (c->nh_step == 20) { fn = 0xfffffff008ea70e4ull; go = 1; } else c->nh_step = 99; }
+            if (c->nh_step >= 20 && c->nh_step < 30 && !go) { if (c->nh_step == 20) { fn = 0xfffffff008ea70e4ull; go = 1; }
+                else if (c->nh_step == 21) { fn = 0xfffffff008ea2a5cull; go = 1; }   /* AppleUSBDeviceMux metaclass alloc (vtable slot 12) */
+                else { uint64_t o = c->ub_r[1], vt = 0, f = 0; if (!o || rt_rd(c, o, &vt)) c->nh_step = 99;
+                    else if (c->nh_step == 22) { if (!rt_rd(c, vt + 584, &f)) { fn = f; a0 = o; a1 = 0; go = 1; } else c->nh_step = 99; }
+                    else if (c->nh_step == 23) { if (c->nh_prov && !rt_rd(c, vt + 856, &f)) { fn = f; a0 = o; a1 = c->nh_prov; go = 1; } else c->nh_step = 99; }
+                    else if (c->nh_step == 24) { if (!rt_rd(c, vt + 664, &f)) { fn = f; a0 = o; a1 = 0; go = 1; } else c->nh_step = 99; }
+                    else c->nh_step = 99;
+                    if (fn && (fn >> 32) != 0xfffffff0ull) { go = 0; c->nh_step = 99; } } }
             if (go) {
                 memcpy(c->nh_save, c->x, sizeof c->nh_save); c->nh_sp = c->sp; c->nh_csp = c->sp - 0x400; c->nh_infl = 1;
                 if (nm) { uint64_t sa = c->sp - 0x200, pa; if (!MMU_ON(c) || xlate(c, sa, &pa) < 0) { if (!MMU_ON(c)) pa = sa; uint8_t *pp = ptr(c, pa, 48); if (pp) { memset(pp, 0, 48); memcpy(pp, nm, strlen(nm)); } } if (c->nh_step == 4 || c->nh_step == 8 || c->nh_step == 13) a2 = sa; else if (c->nh_step == 6 || c->nh_step == 11) a7 = sa; else a5 = sa; }
