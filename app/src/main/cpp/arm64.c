@@ -1542,15 +1542,17 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
             if (c->nh_step == 5) { c->nh_obj = r; if (!r) c->nh_step = 98; }
             if (c->nh_step == 10) { c->nh_obj2 = r; if (!r) c->nh_step = 98; }
             if (c->nh_step >= 5 && c->nh_step < 16) c->nh_mrets[c->nh_step - 5] = r;
+            if (c->nh_step >= 20 && c->nh_step < 30) c->ub_r[c->nh_step - 20] = r;
             if (c->nh_step == 1) { c->nh_dev = (uint32_t)r; uint64_t q = 0; if ((int32_t)r >= 0 && !rt_rd(c, 0xfffffff00912e490ull + 0x30ull * (c->nh_dev & 0xffffff) + 24, &q)) c->nh_cdev = (uint32_t)q; else c->nh_step = 99; }
             if (c->nh_step < 99) c->nh_step++; }
         if (!c->nh_infl && c->nh_step == 15) c->nh_step = 16;
         if (!c->nh_infl && c->nh_step == 16 && c->nh_obj && !c->nh_patched) {   /* 0.4.765 MODELLED: the IOKit matching thread never finishes the ANS2 job (provider and media stay Registered|FirstPublish = 0xa, never Matched), so IOServiceGetMatchingService (copyExistingServices(kIOServiceMatchedState)) finds nothing; set kIOServiceMatchedState (0x4) in the media's __state[0] (+72) by hand */
             c->nh_patched = 1; for (int k = 0; k < 2; k++) { uint64_t pa; uint64_t va = (k ? c->nh_obj2 : c->nh_obj) + 72; if (!va || va == 72) continue;
             if (MMU_ON(c) ? xlate(c, va, &pa) < 0 : (pa = va, 1)) { uint8_t *pp = ptr(c, pa, 4); if (pp) { uint32_t v; memcpy(&v, pp, 4); v |= 4u; memcpy(pp, &v, 4); c->nh_patched++; } } } }
-        if (!c->nh_infl && c->nh_step >= 16 && pc == c->nh_pc && c->nh_pfail) { c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /* 0.4.766 MODELLED: AppleANS2NVMeController::probe returns NULL (probe failed) so the IOKit matching job ends and the busy count drops (restored's io_service_wait_quiet returns); the real probe/start would wait for ANS hardware forever */
+        if (!c->nh_infl && c->nh_step == 16 && c->nh_patched && c->ub_on) c->nh_step = 20;   /* 0.4.774: USB phase (AppleUSBDeviceMux) */
+        if (!c->nh_infl && c->nh_step >= 16 && (c->nh_step < 20 || c->nh_step >= 30) && pc == c->nh_pc && c->nh_pfail) { c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /* 0.4.766 MODELLED: AppleANS2NVMeController::probe returns NULL (probe failed) so the IOKit matching job ends and the busy count drops (restored's io_service_wait_quiet returns); the real probe/start would wait for ANS hardware forever */
         if (!c->nh_infl && c->nh_step == 15) c->nh_step = 16;
-        if (!c->nh_infl && c->nh_step < 16) {
+        if (!c->nh_infl && (c->nh_step < 16 || (c->nh_step >= 20 && c->nh_step < 30))) {
             uint64_t fn = 0, a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0; int go = 0, zstk = 0; const char *nm = NULL;
             if (c->nh_step == 0) { uint64_t vt = 0; if (c->nh_n == 0 && c->x[1] != 0 && pc != c->nh_pc3) { if (!rt_rd(c, c->x[1], &vt) && !rt_rd(c, vt + 200, &fn) && (fn >> 32) == 0xfffffff0ull && !(fn & 3)) { c->nh_n = 1; c->nh_fn = fn; c->nh_prov = c->x[1]; a0 = c->x[1]; a1 = c->nh_key; a2 = c->nh_val; go = 1; } else { c->nh_vt_ok = -1; c->nh_fn = fn; c->nh_prov = vt; c->nh_step = c->nh_disk ? 1 : 4; } } else c->nh_step = c->nh_disk ? 1 : 4; }
             if (c->nh_step == 1 && !go) { uint64_t q = 0; if (c->nh_disk && !rt_rd(c, 0xfffffff00912e490ull + 8, &q) && ((q >> 32) & 1)) { c->nh_mdready = 1; fn = c->nh_mdevadd; a0 = (uint64_t)(int64_t)-1; a1 = c->nh_disk_pa >> 12; a2 = c->nh_disk_pages; a3 = 1; go = 1; } else c->nh_mdready = c->nh_disk ? -1 : 0; }
@@ -1579,6 +1581,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
                 else if (c->nh_step == 14) { if (!rt_rd(c, vt + 664, &f)) { fn = f; a0 = c->nh_obj2; a1 = 0; go = 1; } else c->nh_step = 99; }
                 if (fn && (fn >> 32) != 0xfffffff0ull) { go = 0; c->nh_step = 99; }
             }
+            if (c->nh_step >= 20 && c->nh_step < 30 && !go) { if (c->nh_step == 20) { fn = 0xfffffff008ea70e4ull; go = 1; } else c->nh_step = 99; }
             if (go) {
                 memcpy(c->nh_save, c->x, sizeof c->nh_save); c->nh_sp = c->sp; c->nh_csp = c->sp - 0x400; c->nh_infl = 1;
                 if (nm) { uint64_t sa = c->sp - 0x200, pa; if (!MMU_ON(c) || xlate(c, sa, &pa) < 0) { if (!MMU_ON(c)) pa = sa; uint8_t *pp = ptr(c, pa, 48); if (pp) { memset(pp, 0, 48); memcpy(pp, nm, strlen(nm)); } } if (c->nh_step == 4 || c->nh_step == 8 || c->nh_step == 13) a2 = sa; else if (c->nh_step == 6 || c->nh_step == 11) a7 = sa; else a5 = sa; }
