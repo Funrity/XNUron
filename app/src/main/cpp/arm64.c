@@ -1583,7 +1583,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
                 else if (c->nh_step == 14) { if (!rt_rd(c, vt + 664, &f)) { fn = f; a0 = c->nh_obj2; a1 = 0; go = 1; } else c->nh_step = 99; }
                 if (fn && (fn >> 32) != 0xfffffff0ull) { go = 0; c->nh_step = 99; }
             }
-            if (c->nh_step >= 20 && c->nh_step < 30 && !go) { if (c->nh_step == 20) { fn = 0xfffffff00800af44ull; go = 1; nm = "com.apple.driver.usb.AppleUSBDeviceMux"; }   /* OSMetaClass::preModLoad(kextId) -> load handle */
+            if (c->nh_step >= 20 && c->nh_step < 30 && !go) { if (c->nh_step == 20) { fn = 0xfffffff00800af44ull; go = 1; a0 = 0xfffffff0074cd89aull; }   /* kext id "__kernel__" (persistent kernel cstring): there is no OSKext for AppleUSBDeviceMux in this image, the kernel kext takes the class */   /* OSMetaClass::preModLoad(kextId) -> load handle */
                 else if (c->nh_step == 21) { fn = 0xfffffff008ea70e4ull; go = 1; }   /* the class's static initializer (OSMetaClass ctor) */
                 else if (c->nh_step == 22) { fn = 0xfffffff00800b080ull; a0 = c->ub_r[0]; go = 1; }   /* OSMetaClass::postModLoad(handle): class name -> OSSymbol, registers the class */
                 else if (c->nh_step == 23) { fn = 0xfffffff008ea2a5cull; go = 1; }   /* AppleUSBDeviceMux metaclass alloc (vtable slot 12) */
@@ -1595,7 +1595,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
                     if (fn && (fn >> 32) != 0xfffffff0ull) { go = 0; c->nh_step = 99; } } }
             if (go) {
                 memcpy(c->nh_save, c->x, sizeof c->nh_save); c->nh_sp = c->sp; c->nh_csp = c->sp - 0x400; c->nh_infl = 1;
-                if (nm) { uint64_t sa = c->sp - 0x200, pa; if (!MMU_ON(c) || xlate(c, sa, &pa) < 0) { if (!MMU_ON(c)) pa = sa; uint8_t *pp = ptr(c, pa, 48); if (pp) { memset(pp, 0, 48); memcpy(pp, nm, strlen(nm)); } } if (c->nh_step == 20) a0 = sa; else if (c->nh_step == 4 || c->nh_step == 8 || c->nh_step == 13) a2 = sa; else if (c->nh_step == 6 || c->nh_step == 11) a7 = sa; else a5 = sa; }
+                if (nm) { uint64_t sa = c->sp - 0x200, pa; if (!MMU_ON(c) || xlate(c, sa, &pa) < 0) { if (!MMU_ON(c)) pa = sa; uint8_t *pp = ptr(c, pa, 48); if (pp) { memset(pp, 0, 48); memcpy(pp, nm, strlen(nm)); } } if (c->nh_step == 4 || c->nh_step == 8 || c->nh_step == 13) a2 = sa; else if (c->nh_step == 6 || c->nh_step == 11) a7 = sa; else a5 = sa; }
                 c->x[0] = a0; c->x[1] = a1; c->x[2] = a2; c->x[3] = a3; c->x[4] = a4; c->x[5] = a5; c->x[6] = a6; c->x[7] = a7; c->x[30] = pc; c->sp = c->nh_csp;
                 if (zstk) { uint64_t pa; if (!MMU_ON(c) || xlate(c, c->nh_csp, &pa) < 0) { if (!MMU_ON(c)) pa = c->nh_csp; uint8_t *pp = ptr(c, pa, 8); if (pp) memset(pp, 0, 8); } } c->pc = fn; c->steps++; return 1; }
         }
