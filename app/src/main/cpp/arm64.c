@@ -1586,7 +1586,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
             if (c->nh_step >= 20 && c->nh_step < 30 && !go) { if (c->nh_step == 20) { fn = 0xfffffff008ea70e4ull; go = 1; }
                 else if (c->nh_step == 21) { fn = 0xfffffff008ea2a5cull; go = 1; }   /* AppleUSBDeviceMux metaclass alloc (vtable slot 12) */
                 else { uint64_t o = c->ub_r[1], vt = 0, f = 0; if (!o || rt_rd(c, o, &vt)) c->nh_step = 99;
-                    else if (c->nh_step == 22) { if (!rt_rd(c, vt + 584, &f)) { fn = f; a0 = o; a1 = 0; go = 1; } else c->nh_step = 99; }
+                    else if (c->nh_step == 22) { if (!rt_rd(c, vt + 176, &f)) { fn = f; a0 = o; a1 = 0; go = 1; } else c->nh_step = 99; }
                     else if (c->nh_step == 23) { if (c->nh_prov && !rt_rd(c, vt + 856, &f)) { fn = f; a0 = o; a1 = c->nh_prov; go = 1; } else c->nh_step = 99; }
                     else if (c->nh_step == 24) { if (!rt_rd(c, vt + 664, &f)) { fn = f; a0 = o; a1 = 0; go = 1; } else c->nh_step = 99; }
                     else c->nh_step = 99;
