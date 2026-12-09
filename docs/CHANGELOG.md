@@ -3372,3 +3372,9 @@ Same-job A/B 0.4.752 (нативный движок без HLE против с H
 - IODTNVRAM (options node) existed but its _ofDict ([+192]) and record ([+224]) were never created (the NVRAM controller is never registered), so setProperty returned false -> "nvram: Error setting variable ... general error". HLE at setProperty (0x80c8c60) creates both via guest calls (OSDictionary::withCapacity 0x80157fc, kalloc_canblock 0x7a554b8) and syncOFVariables (0x80c6170) returns success without a flash image. Disable: XN_NONVRAM=1.
 - Result (CI 47829105098): "Error setting variable" 126 -> 0; restored reaches enable_usb 2.7 minutes of guest time earlier. Variables live in _ofDict only (not persisted).
 - diag: [exc-last] ring of the last 8 exceptions; [tp] also prints x8/x9/x22.
+
+## 0.4.774 (MODELLED AppleUSBDeviceMux)
+- restored's enable_usb waits for the IOKit service AppleUSBDeviceMux; the class was never started in this kernelcache (its metaclass was all zero, and there is no OSKext record for it). New "USB phase" at the end of the disk0 chain: OSMetaClass::preModLoad("__kernel__") (0x800af44) -> the class static initializer (0x8ea70e4) -> postModLoad (0x800b080) -> metaclass alloc (slot 12, 0x8ea2a5c) -> IOService::init (vptr+160) -> attach (vptr+856) -> registerService (vptr+664) -> Matched (|4 at +72). Disable: XN_NOUSB=1.
+- AppleUSBDeviceMux::setProperties (0x8ea4388) goes through an IOCommandGate created by start(); HLE returns success.
+- Result (CI 48252412150): restored finds and configures the service (setProperties-hits=1, no panic), then "unable to find valid configuration for this device" and enable_usb_connections fails after ~31 s -> EXIT(1)[REBOOT]. A real fix needs a USB device controller + a usbmux host peer (restore cannot proceed without the host connection).
+- diag: [exc-bt] FP chain of the last exceptions.
