@@ -25,3 +25,11 @@ with z.open(name) as f:
         f.seek(xo); x=plistlib.loads(f.read(xl)); 
         for b in x['resource-fork']['blkx']: print(b['Name'],b['ID'])
     else: print('compressed zip entry or no koly', name.compress_type)
+
+import subprocess,os
+n=name
+lho=n.header_offset; f=open('ipsw.zip','rb'); f.seek(lho); h=f.read(30); import struct as S
+data=lho+30+S.unpack('<H',h[26:28])[0]+S.unpack('<H',h[28:30])[0]
+print('dmg data offset',data,'size',n.file_size)
+r=subprocess.run(['gcc','-O2','-Iapp/src/main/cpp','-o','dmg_cli','tools/dmg_cli.c','app/src/main/cpp/dmg.c','app/src/main/cpp/lzfse/lzfse_decode.c','app/src/main/cpp/lzfse/lzfse_decode_base.c','app/src/main/cpp/lzfse/lzfse_fse.c','app/src/main/cpp/lzfse/lzvn_decode_base.c','-lz'],capture_output=True,text=True); print(r.stderr[-800:])
+print(subprocess.run(['./dmg_cli','ipsw.zip',str(data),str(n.file_size)],capture_output=True,text=True).stdout)
