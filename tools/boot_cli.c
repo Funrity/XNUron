@@ -73,11 +73,11 @@ int main(int argc, char **argv) {
       const char *fc = getenv("XN_FINDCTOR"); const uint64_t KB = 0x801004000ull, KV = 0xfffffff007004000ull, LEN = 0x3000000ull;
       const uint8_t *img = fc ? a64m_ram_at(m, KB, LEN) : NULL;
       while (img && fc && *fc) { char *e; uint64_t t = 0xfffffff000000000ull | strtoull(fc, &e, 16); fc = *e == ',' ? e + 1 : e;
-        for (uint64_t c = 0; c + 40 <= LEN; c += 4) { uint32_t w, w2; memcpy(&w, img + c, 4); memcpy(&w2, img + c + 4, 4); if ((w & 0x9f00001fu) != 0x90000000u || (w2 & 0xffc003ffu) != 0x91000000u) continue;
+        for (uint64_t c = 0; c + 200 <= LEN; c += 4) { uint32_t w, w2; memcpy(&w, img + c, 4); memcpy(&w2, img + c + 4, 4); if ((w & 0x9f000000u) != 0x90000000u || (w2 & 0xffc00000u) != 0x91000000u || (w & 31u) != ((w2 >> 5) & 31u)) continue;
           int64_t im = (int64_t)(((w >> 29) & 3) | (((w >> 5) & 0x7ffff) << 2)); if (im & 0x100000) im -= 0x200000; uint64_t T = ((KV + c) & ~0xfffull) + (uint64_t)(im << 12) + ((w2 >> 10) & 0xfff);
-          if (T != t) continue; int hit = 0; for (int k2 = 2; k2 < 12; k2++) { uint32_t b; memcpy(&b, img + c + 4 * k2, 4); if ((b & 0xfc000000u) == 0x94000000u) { int64_t bi = b & 0x3ffffff; if (bi & 0x2000000) bi -= 0x4000000; if (KV + c + 4 * k2 + (uint64_t)(bi * 4) == 0xfffffff008009f14ull) hit = 1; } }
+          if (T != t) continue; int hit = 0; for (int k2 = 2; k2 < 40; k2++) { uint32_t b; memcpy(&b, img + c + 4 * k2, 4); if ((b & 0xfc000000u) == 0x94000000u) { int64_t bi = b & 0x3ffffff; if (bi & 0x2000000) bi -= 0x4000000; if (KV + c + 4 * k2 + (uint64_t)(bi * 4) == 0xfffffff008009f14ull) hit = 1; } }
           uint64_t g = c; for (int k2 = 0; k2 < 16 && g >= 4; k2++, g -= 4) { uint32_t b; memcpy(&b, img + g, 4); if (b == 0xd503237fu) break; }
-          if (hit) fprintf(stderr, "[fctor] %llx %llx %llx\n", (unsigned long long)(t & 0xfffffffffull), (unsigned long long)((KV + c) & 0xfffffffffull), (unsigned long long)((KV + g) & 0xfffffffffull)); } } }
+          fprintf(stderr, "[fctor]%s %llx %llx %llx\n", hit ? "" : "?", (unsigned long long)(t & 0xfffffffffull), (unsigned long long)((KV + c) & 0xfffffffffull), (unsigned long long)((KV + g) & 0xfffffffffull)); } } }
     { /* 0.4.769 diagnostic (changes nothing): XN_FINDMIG=2800 lists 8-aligned qwords of the kernel image whose low half is the given MIG subsystem start id and whose high half (end id) is within +400 ("[fmig] <va> end=<n>"); the routine table follows at +24 */
       const char *fm = getenv("XN_FINDMIG"); const uint64_t KB = 0x801004000ull, KV = 0xfffffff007004000ull, LEN = 0x3000000ull;
       const uint8_t *img = fm ? a64m_ram_at(m, KB, LEN) : NULL;
