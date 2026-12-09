@@ -1590,7 +1590,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
                 else if (c->nh_step == 22) { fn = 0xfffffff00800b080ull; a0 = c->ub_r[0]; go = 1; }   /* OSMetaClass::postModLoad(handle): class name -> OSSymbol, registers the class */
                 else if (c->nh_step == 23) { fn = 0xfffffff008ea2a5cull; go = 1; }   /* AppleUSBDeviceMux metaclass alloc (vtable slot 12) */
                 else if (c->nh_step >= 27) { uint64_t o = c->ub_r[10], vt = 0, f = 0;   /* 0.4.775: IOUSBDeviceController (provider class restored polls for) */
-                    if (c->nh_step == 27) { fn = 0xfffffff00800af44ull; go = 1; a0 = 0xfffffff0074cd89aull; }
+                    if (c->nh_step == 27) { uint64_t mv = 0; if (!rt_rd(c, 0xfffffff009153398ull, &mv)) c->ub_r[11] = mv; if (mv) { c->ub_r[8] = 0xfffffff009153398ull; c->nh_step = 30; fn = 0xfffffff0082792e8ull; a0 = c->ub_r[8]; go = 1; } else { fn = 0xfffffff00800af44ull; go = 1; a0 = 0xfffffff0074cd89aull; } }   /* class already constructed at boot: only alloc */
                     else if (c->nh_step == 28) { fn = 0xfffffff00827c3e8ull; go = 1; }
                     else if (c->nh_step == 29) { fn = 0xfffffff00800b080ull; a0 = c->ub_r[7]; go = 1; }
                     else if (c->nh_step == 30) { fn = 0xfffffff0082792e8ull; a0 = c->ub_r[8]; go = 1; }
