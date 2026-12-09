@@ -1543,9 +1543,10 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
             if (c->nh_step == 5) { c->nh_obj = r; if (!r) c->nh_step = 98; }
             if (c->nh_step == 10) { c->nh_obj2 = r; if (!r) c->nh_step = 98; }
             if (c->nh_step >= 5 && c->nh_step < 16) c->nh_mrets[c->nh_step - 5] = r;
-            if (c->nh_step >= 20 && c->nh_step < 30) c->ub_r[c->nh_step - 20] = r;
-            if (c->nh_step == 23 && !r) c->nh_step = 98;
-            if (c->nh_step == 26 && c->ub_r[3]) { uint64_t pa, va = c->ub_r[3] + 72; if (MMU_ON(c) ? xlate(c, va, &pa) < 0 : (pa = va, 1)) { uint8_t *pp = ptr(c, pa, 4); if (pp) { uint32_t v; memcpy(&v, pp, 4); v |= 4u; memcpy(pp, &v, 4); c->ub_matched = 1; } } }   /* MODELLED: mark the USB mux service Matched (no real IOUSB stack drives the matching) */
+            if (c->nh_step >= 20 && c->nh_step < 40) c->ub_r[c->nh_step - 20] = r;
+            if ((c->nh_step == 23 || c->nh_step == 30) && !r) c->nh_step = 98;
+            if (c->nh_step == 26 && c->ub_r[3]) { uint64_t pa, va = c->ub_r[3] + 72; if (MMU_ON(c) ? xlate(c, va, &pa) < 0 : (pa = va, 1)) { uint8_t *pp = ptr(c, pa, 4); if (pp) { uint32_t v; memcpy(&v, pp, 4); v |= 4u; memcpy(pp, &v, 4); c->ub_matched = 1; } } }
+            if (c->nh_step == 33 && c->ub_r[10]) { uint64_t pa, va = c->ub_r[10] + 72; if (MMU_ON(c) ? xlate(c, va, &pa) < 0 : (pa = va, 1)) { uint8_t *pp = ptr(c, pa, 4); if (pp) { uint32_t v; memcpy(&v, pp, 4); v |= 4u; memcpy(pp, &v, 4); c->ub_matched |= 2; } } }   /* MODELLED: IOUSBDeviceController service Matched */   /* MODELLED: mark the USB mux service Matched (no real IOUSB stack drives the matching) */
             if (c->nh_step == 1) { c->nh_dev = (uint32_t)r; uint64_t q = 0; if ((int32_t)r >= 0 && !rt_rd(c, 0xfffffff00912e490ull + 0x30ull * (c->nh_dev & 0xffffff) + 24, &q)) c->nh_cdev = (uint32_t)q; else c->nh_step = 99; }
             if (c->nh_step < 99) c->nh_step++; }
         if (!c->nh_infl && c->nh_step == 15) c->nh_step = 16;
@@ -1553,9 +1554,9 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
             c->nh_patched = 1; for (int k = 0; k < 2; k++) { uint64_t pa; uint64_t va = (k ? c->nh_obj2 : c->nh_obj) + 72; if (!va || va == 72) continue;
             if (MMU_ON(c) ? xlate(c, va, &pa) < 0 : (pa = va, 1)) { uint8_t *pp = ptr(c, pa, 4); if (pp) { uint32_t v; memcpy(&v, pp, 4); v |= 4u; memcpy(pp, &v, 4); c->nh_patched++; } } } }
         if (!c->nh_infl && c->nh_step == 16 && c->nh_patched && c->ub_on) c->nh_step = 20;   /* 0.4.774: USB phase (AppleUSBDeviceMux) */
-        if (!c->nh_infl && c->nh_step >= 16 && (c->nh_step < 20 || c->nh_step >= 30) && pc == c->nh_pc && c->nh_pfail) { c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /* 0.4.766 MODELLED: AppleANS2NVMeController::probe returns NULL (probe failed) so the IOKit matching job ends and the busy count drops (restored's io_service_wait_quiet returns); the real probe/start would wait for ANS hardware forever */
+        if (!c->nh_infl && c->nh_step >= 16 && (c->nh_step < 20 || c->nh_step >= 40) && pc == c->nh_pc && c->nh_pfail) { c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /* 0.4.766 MODELLED: AppleANS2NVMeController::probe returns NULL (probe failed) so the IOKit matching job ends and the busy count drops (restored's io_service_wait_quiet returns); the real probe/start would wait for ANS hardware forever */
         if (!c->nh_infl && c->nh_step == 15) c->nh_step = 16;
-        if (!c->nh_infl && (c->nh_step < 16 || (c->nh_step >= 20 && c->nh_step < 30))) {
+        if (!c->nh_infl && (c->nh_step < 16 || (c->nh_step >= 20 && c->nh_step < 40))) {
             uint64_t fn = 0, a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0; int go = 0, zstk = 0; const char *nm = NULL;
             if (c->nh_step == 0) { uint64_t vt = 0; if (c->nh_n == 0 && c->x[1] != 0 && pc != c->nh_pc3) { if (!rt_rd(c, c->x[1], &vt) && !rt_rd(c, vt + 200, &fn) && (fn >> 32) == 0xfffffff0ull && !(fn & 3)) { c->nh_n = 1; c->nh_fn = fn; c->nh_prov = c->x[1]; a0 = c->x[1]; a1 = c->nh_key; a2 = c->nh_val; go = 1; } else { c->nh_vt_ok = -1; c->nh_fn = fn; c->nh_prov = vt; c->nh_step = c->nh_disk ? 1 : 4; } } else c->nh_step = c->nh_disk ? 1 : 4; }
             if (c->nh_step == 1 && !go) { uint64_t q = 0; if (c->nh_disk && !rt_rd(c, 0xfffffff00912e490ull + 8, &q) && ((q >> 32) & 1)) { c->nh_mdready = 1; fn = c->nh_mdevadd; a0 = (uint64_t)(int64_t)-1; a1 = c->nh_disk_pa >> 12; a2 = c->nh_disk_pages; a3 = 1; go = 1; } else c->nh_mdready = c->nh_disk ? -1 : 0; }
@@ -1584,10 +1585,21 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
                 else if (c->nh_step == 14) { if (!rt_rd(c, vt + 664, &f)) { fn = f; a0 = c->nh_obj2; a1 = 0; go = 1; } else c->nh_step = 99; }
                 if (fn && (fn >> 32) != 0xfffffff0ull) { go = 0; c->nh_step = 99; }
             }
-            if (c->nh_step >= 20 && c->nh_step < 30 && !go) { if (c->nh_step == 20) { fn = 0xfffffff00800af44ull; go = 1; a0 = 0xfffffff0074cd89aull; }   /* kext id "__kernel__" (persistent kernel cstring): there is no OSKext for AppleUSBDeviceMux in this image, the kernel kext takes the class */   /* OSMetaClass::preModLoad(kextId) -> load handle */
+            if (c->nh_step >= 20 && c->nh_step < 40 && !go) { if (c->nh_step == 20) { fn = 0xfffffff00800af44ull; go = 1; a0 = 0xfffffff0074cd89aull; }   /* kext id "__kernel__" (persistent kernel cstring): there is no OSKext for AppleUSBDeviceMux in this image, the kernel kext takes the class */   /* OSMetaClass::preModLoad(kextId) -> load handle */
                 else if (c->nh_step == 21) { fn = 0xfffffff008ea70e4ull; go = 1; }   /* the class's static initializer (OSMetaClass ctor) */
                 else if (c->nh_step == 22) { fn = 0xfffffff00800b080ull; a0 = c->ub_r[0]; go = 1; }   /* OSMetaClass::postModLoad(handle): class name -> OSSymbol, registers the class */
                 else if (c->nh_step == 23) { fn = 0xfffffff008ea2a5cull; go = 1; }   /* AppleUSBDeviceMux metaclass alloc (vtable slot 12) */
+                else if (c->nh_step >= 27) { uint64_t o = c->ub_r[10], vt = 0, f = 0;   /* 0.4.775: IOUSBDeviceController (provider class restored polls for) */
+                    if (c->nh_step == 27) { fn = 0xfffffff00800af44ull; go = 1; a0 = 0xfffffff0074cd89aull; }
+                    else if (c->nh_step == 28) { fn = 0xfffffff00827c3e8ull; go = 1; }
+                    else if (c->nh_step == 29) { fn = 0xfffffff00800b080ull; a0 = c->ub_r[7]; go = 1; }
+                    else if (c->nh_step == 30) { fn = 0xfffffff0082792e8ull; a0 = c->ub_r[8]; go = 1; }
+                    else if (!o || rt_rd(c, o, &vt)) c->nh_step = 99;
+                    else if (c->nh_step == 31) { if (!rt_rd(c, vt + 160, &f)) { fn = f; a0 = o; a1 = 0; go = 1; } else c->nh_step = 99; }
+                    else if (c->nh_step == 32) { if (c->nh_prov && !rt_rd(c, vt + 856, &f)) { fn = f; a0 = o; a1 = c->nh_prov; go = 1; } else c->nh_step = 99; }
+                    else if (c->nh_step == 33) { if (!rt_rd(c, vt + 664, &f)) { fn = f; a0 = o; a1 = 0; go = 1; } else c->nh_step = 99; }
+                    else c->nh_step = 99;
+                    if (fn && (fn >> 32) != 0xfffffff0ull) { go = 0; c->nh_step = 99; } }
                 else { uint64_t o = c->ub_r[3], vt = 0, f = 0; if (!o || rt_rd(c, o, &vt)) c->nh_step = 99;
                     else if (c->nh_step == 24) { if (!rt_rd(c, vt + 160, &f)) { fn = f; a0 = o; a1 = 0; go = 1; } else c->nh_step = 99; }   /* IOService::init(dict) */
                     else if (c->nh_step == 25) { if (c->nh_prov && !rt_rd(c, vt + 856, &f)) { fn = f; a0 = o; a1 = c->nh_prov; go = 1; } else c->nh_step = 99; }
