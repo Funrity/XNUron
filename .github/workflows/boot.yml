@@ -48,9 +48,6 @@ on:
       thr:
         description: "XN_JIT_THR: executions before a block is compiled (default 24)"
         default: ""
-      calldiag:
-        description: "XN_CALLDIAG=1: calls stay interpreted while the call diagnostics are on (the old behaviour, A/B)"
-        default: "false"
       nohle:
         description: "XN_NOHLE=1: kernel function replacements off (A/B)"
         default: "false"
@@ -124,7 +121,6 @@ jobs:
           [ "${{ inputs.nohle }}" = true ] && export XN_NOHLE=1
           [ "${{ inputs.phase }}" = true ] && export XN_PHASE=1
           [ -n "${{ inputs.thr }}" ] && export XN_JIT_THR="${{ inputs.thr }}"
-          [ "${{ inputs.calldiag }}" = "true" ] && export XN_CALLDIAG=1
           [ "${{ inputs.isample }}" = true ] && export XN_ISAMPLE=1
           [ "${{ inputs.rootfs }}" = true ] && export XN_ROOTFS=1
           [ -n "${{ inputs.capk }}" ] && export XN_JIT_CAPK="${{ inputs.capk }}"
