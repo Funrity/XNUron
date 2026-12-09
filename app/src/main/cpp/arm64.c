@@ -1,5 +1,6 @@
 /* XNUron ARM64 core - see arm64.h for scope and limits. */
 #include "arm64.h"
+static int rt_rd(A64 *c, uint64_t a, uint64_t *out);
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
