@@ -1428,7 +1428,7 @@ static DsBlk *ds_find(A64 *c, uint64_t lba, int create) {
 static void ds_rw(A64 *c, uint64_t off, uint8_t *buf, uint64_t len, int wr) {
     while (len) { uint64_t lba = off >> 12; unsigned o = (unsigned)(off & 4095), k = 4096 - o; if (k > len) k = (unsigned)len;
         if (wr) { int zero = 1; for (unsigned q = 0; q < k; q++) if (buf[q]) { zero = 0; break; } DsBlk *b = ds_find(c, lba, 0); if (!b && !zero) b = ds_find(c, lba, 1); if (b) memcpy(b->d + o, buf, k); }
-        else { DsBlk *b = ds_find(c, lba, 0); if (b) memcpy(buf, b->d + o, k); else memset(buf, 0, k); }
+        else { DsBlk *b = ds_find(c, lba, 0); if (b) memcpy(buf, b->d + o, k); else if (c->dsk_read && c->dsk_read(c->dsk, off, buf, k) == 0) {} else memset(buf, 0, k); }
         off += k; buf += k; len -= k; }
 }
 /* returns 1 when the hook consumed the step (pc/regs set) */
@@ -1565,7 +1565,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
             if (c->nh_step == 4 && !go) { if (c->nh_prov && c->nh_fn && c->nh_key2) { fn = c->nh_fn; a0 = c->nh_prov; a1 = c->nh_key2; nm = "disk0"; go = 1; } else c->nh_step = c->nh_media && c->nh_prov ? 5 : 16; }   /* 0.4.704: setProperty(nub, "BSD Name", "disk0") so that IOBSDNameMatching("disk0") finds a service */
             /* 0.4.764 MODELLED IOMedia chain (ASSUMPTION): IOMedia::MetaClass::alloc -> IOMedia::init(base 0, size, block 4096, attrs 0, whole 1, writable 1, hint 0, props 0) -> [vt+856](media, provider) (attach, slot found from the platform-nub code at 0x80be1a4) -> setProperty(media,"BSD Name","disk0") -> registerService(media, 0) = [vt+664]. Real path: the NVMe driver publishes it. */
             if (c->nh_step >= 5 && c->nh_step < 10 && !go) {
-                uint64_t vt = 0, f = 0; const uint64_t sz = c->nh_disk_pages << 12;
+                uint64_t vt = 0, f = 0; const uint64_t sz = c->dsk_bytes ? c->dsk_bytes : c->nh_disk_pages << 12;
                 if (c->nh_step == 5) { fn = 0xfffffff00813e260ull; a0 = 0; go = 1; }
                 else if (!c->nh_obj || rt_rd(c, c->nh_obj, &vt)) c->nh_step = 99;
                 else if (c->nh_step == 6) { fn = 0xfffffff00813f8c0ull; a0 = c->nh_obj; a1 = 0; a2 = sz; a3 = 4096; a4 = 0; a5 = 1; a6 = 1; go = 1; zstk = 1; nm = "LightweightVolumeManager_Media"; }
@@ -1576,10 +1576,10 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
             }
             /* 0.4.770 MODELLED child media: the partition restored's ramrod_probe_media looks for under disk0 (Content Hint = APFS container GUID 7C3457EF-0000-11AA-AA11-00306543ECAC, BSD Name disk0s1, not whole), same alloc/init/attach/setProperty/register sequence, attached to the disk0 media */
             if (c->nh_step >= 10 && c->nh_step < 16 && !go) {
-                uint64_t vt = 0, f = 0; const uint64_t sz = c->nh_disk_pages << 12;
+                uint64_t vt = 0, f = 0; const uint64_t sz = c->dsk_bytes ? c->dsk_bytes : c->nh_disk_pages << 12;
                 if (c->nh_step == 10) { fn = 0xfffffff00813e260ull; a0 = 0; go = 1; }
                 else if (!c->nh_obj2 || rt_rd(c, c->nh_obj2, &vt)) c->nh_step = 99;
-                else if (c->nh_step == 11) { fn = 0xfffffff00813f8c0ull; a0 = c->nh_obj2; a1 = 0x100000; a2 = sz - 0x200000; a3 = 4096; a4 = 0; a5 = 0; a6 = 1; go = 1; zstk = 1; nm = "7C3457EF-0000-11AA-AA11-00306543ECAC"; }
+                else if (c->nh_step == 11) { fn = 0xfffffff00813f8c0ull; a0 = c->nh_obj2; a1 = c->dsk_bytes ? c->dsk_poff : 0x100000; a2 = c->dsk_bytes ? c->dsk_plen : sz - 0x200000; a3 = 4096; a4 = 0; a5 = 0; a6 = 1; go = 1; zstk = 1; nm = "7C3457EF-0000-11AA-AA11-00306543ECAC"; }
                 else if (c->nh_step == 12) { if (!rt_rd(c, vt + 856, &f)) { fn = f; a0 = c->nh_obj2; a1 = c->nh_obj; go = 1; } else c->nh_step = 99; }
                 else if (c->nh_step == 13) { if (c->nh_key2 && !rt_rd(c, vt + 200, &f)) { fn = f; a0 = c->nh_obj2; a1 = c->nh_key2; nm = "disk0s1"; go = 1; } else c->nh_step = 14; }
                 else if (c->nh_step == 14) { if (!rt_rd(c, vt + 664, &f)) { fn = f; a0 = c->nh_obj2; a1 = 0; go = 1; } else c->nh_step = 99; }

@@ -63,6 +63,9 @@ on:
       perf:
         description: "perf record of the run (function and hottest instructions), appended to boot.err"
         default: "false"
+      rootfs:
+        description: "XN_ROOTFS: no restore ramdisk; the IPSW OS dmg (APFS rootfs) is the read-through backing of disk0, boot-args rd=disk0s1s1"
+        default: "false"
       peek:
         description: "XN_PEEK: kernel words after the run, e.g. **9188628:140 (see boot_cli.c)"
         required: false
@@ -123,6 +126,7 @@ jobs:
           [ -n "${{ inputs.thr }}" ] && export XN_JIT_THR="${{ inputs.thr }}"
           [ "${{ inputs.calldiag }}" = "true" ] && export XN_CALLDIAG=1
           [ "${{ inputs.isample }}" = true ] && export XN_ISAMPLE=1
+          [ "${{ inputs.rootfs }}" = true ] && export XN_ROOTFS=1
           [ -n "${{ inputs.capk }}" ] && export XN_JIT_CAPK="${{ inputs.capk }}"
           [ "${{ inputs.nofb }}" = true ] && export XN_NOFB=1
           [ "${{ inputs.jhist }}" = true ] && export XN_JIT_HIST=1
