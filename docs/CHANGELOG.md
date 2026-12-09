@@ -3378,3 +3378,10 @@ Same-job A/B 0.4.752 (нативный движок без HLE против с H
 - AppleUSBDeviceMux::setProperties (0x8ea4388) goes through an IOCommandGate created by start(); HLE returns success.
 - Result (CI 48252412150): restored finds and configures the service (setProperties-hits=1, no panic), then "unable to find valid configuration for this device" and enable_usb_connections fails after ~31 s -> EXIT(1)[REBOOT]. A real fix needs a USB device controller + a usbmux host peer (restore cannot proceed without the host connection).
 - diag: [exc-bt] FP chain of the last exceptions.
+
+## 0.4.775 — USB: IOUSBDeviceController (restored passes enable_usb)
+- restored polls `IOServiceGetMatchingService(IOProviderClass=IOUSBDeviceController)`; with only AppleUSBDeviceMux present it never found one.
+- IOUSBDeviceController itself is abstract (alloc returns 0); the concrete subclass is `AppleSynopsysOTGDevice` (static init 0x8831c7c, alloc 0x8829008). Modelled like the mux: preModLoad("__kernel__") → static init → postModLoad → alloc → init → attach → registerService → Matched.
+- `IOUSBDeviceController::setProperties` (0x8282e4c, restored's "standardRestore" description) is HLE'd to return 0 (needs members created by start()).
+- Result: `CHECKPOINT END: MAIN:[0x040E] enable_usb`. restored then waits ~2 min for a USB host (usbmux peer) and exits with FAILURE:1 → reboot; further progress needs a modelled USB host.
+- New diagnostic `XN_FINDCTOR` (workflow findstr `ct:<hex>`): finds OSMetaClass static initializers by metaclass address.
