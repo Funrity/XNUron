@@ -1,0 +1,16 @@
+name: IPSW inspect
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_size: { default: "16875356" }
+      device: { default: "iPhone11,4" }
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with: { path: ipsw.zip, key: "ipsw-kc-${{ inputs.kernel_size }}" }
+      - run: |
+          [ -s ipsw.zip ] || { url=$(python3 tools/find_ipsw.py "${{ inputs.device }}" "${{ inputs.kernel_size }}"); curl -sSL --fail -o ipsw.zip "$url"; }
+          ls -l ipsw.zip; python3 tools/ipsw_dmg.py
