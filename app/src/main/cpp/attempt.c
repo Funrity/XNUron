@@ -1377,7 +1377,7 @@ A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
        always saw an EMPTY command line: none of '-v serial=3 debug=0x14e' (nor rd=md0) ever reached it. The old 'serial=3 debug=0x14e' is NOT
        restored here: it never took effect, so its behaviour is untested; only what this experiment needs is passed. */
     /* 0.4.210 ASSUMPTION: this emulator runs ONE CPU; the 0.4.209 stacks show many driver start()s blocked in AppleARMCPU's wait for "AppleARMCPU-AllCPU-Initialized" (the 5 secondary cores never check in). 'cpus=1' is XNU's documented boot-arg that limits the number of CPUs; it only tells the kernel not to wait for cores this machine does not have. Nothing is faked. */
-    { int q = getenv("XN_QUIET") != NULL; /* 0.4.710: no -v: the kernel stops pixel-rendering its console */ strcpy((char *)b + 108, rd_on ? (q ? "rd=md0 cpus=1" : "-v rd=md0 cpus=1") : g_dmg_ok ? (q ? "rd=disk0s1s1 cpus=1" : "-v rd=disk0s1s1 cpus=1") : (q ? "cpus=1" : "-v cpus=1")); }
+    { int q = getenv("XN_QUIET") != NULL; /* 0.4.710: no -v: the kernel stops pixel-rendering its console */ strcpy((char *)b + 108, rd_on ? (q ? "rd=md0 cpus=1" : "-v rd=md0 cpus=1") : g_dmg_ok ? (q ? "rd=disk0s1s1 no-effaceable-storage=1 cpus=1" : "-v rd=disk0s1s1 no-effaceable-storage=1 cpus=1") : (q ? "cpus=1" : "-v cpus=1")); }
     LOG("[boot] boot_args.CommandLine (offset 108) = \"%s\"\n", (const char *)b + 108);
     a64m_mark_attempt(m, mo.lowest_vm, kphys);
     a64m_set_store_watch2(m, 0, kphys + (0xfffffff00912e490ull + 8 - mo.lowest_vm), 8);   /* 0.4.376 diagnostic: md device 0 table entry (size, flags): who sets mdInited and who clears it */
