@@ -3385,3 +3385,8 @@ Same-job A/B 0.4.752 (нативный движок без HLE против с H
 - `IOUSBDeviceController::setProperties` (0x8282e4c, restored's "standardRestore" description) is HLE'd to return 0 (needs members created by start()).
 - Result: `CHECKPOINT END: MAIN:[0x040E] enable_usb`. restored then waits ~2 min for a USB host (usbmux peer) and exits with FAILURE:1 → reboot; further progress needs a modelled USB host.
 - New diagnostic `XN_FINDCTOR` (workflow findstr `ct:<hex>`): finds OSMetaClass static initializers by metaclass address.
+
+## 0.4.776 — rootfs boot groundwork, rotation fix
+- Fix: rotating the phone destroyed MainActivity (onDestroy stops the emulator) and returned to the start screen; the activity now handles orientation/size/density changes itself (`android:configChanges`), so a running firmware survives rotation.
+- `XN_ROOTFS`: the IPSW's OS dmg (UDIF, zlib chunks; GPT + APFS) is the lazy read-through backing of disk0, no restore ramdisk, boot-args `rd=disk0s1s1`; the real IOGUIDPartitionScheme publishes disk0s1, the real APFS kext mounts the container (checkpoint xid 12). Volumes (disk0s1s1) are not published yet.
+- SIMD: SADDLP/UADDLP/SADALP/UADALP (APFS Fletcher64).
