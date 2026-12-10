@@ -475,6 +475,13 @@ int main(int argc, char **argv) {
               char b2[64]; memcpy(b2, q8 + o, l); b2[l] = 0; int hit = 0; for (unsigned k = 0; k < sizeof tok / sizeof tok[0]; k++) if (strstr(b2, tok[k])) hit = 1; if (!hit || strchr(b2, '%') || strchr(b2, ':')) continue;
               fprintf(stderr, "[stcls] %s\n", b2); nst++; } } }
         fprintf(stderr, "[boot-req] 0.4.675 modelled boot request: state %u (0 not issued, 1 issued, 2 returned) rtbuddy %llx\n", c7->bt_n, (unsigned long long)c7->bt_obj);
+        { const char *rn = getenv("XN_RSTR2"); if (rn && *rn) { /* 0.4.777 diagnostic (changes nothing): scan all guest RAM for one string (e.g. an IOKit personality in the prelink plist), 4 hits, 700 bytes of context around each */
+            size_t L = strlen(rn); unsigned cnt = 0;
+            for (uint64_t pa8 = 0x800000000ull; pa8 < 0x900000000ull && cnt < 4; pa8 += 0x100000) { uint8_t *q8 = a64m_ram_at(m, pa8, 0x100100); if (!q8) continue;
+              for (uint32_t o = 0; o < 0x100000 && cnt < 4; o++) { if (q8[o] != (uint8_t)rn[0] || memcmp(q8 + o, rn, L)) continue; cnt++;
+                char sb[1500]; unsigned b0 = o >= 500u ? 500u : o; size_t cl = 0; for (unsigned z = 0; z < b0 + L + 200 && cl < 1499; z++) { unsigned char ch = q8[o - b0 + z]; sb[cl++] = (ch >= 32 && ch < 127) ? (char)ch : '.'; } sb[cl] = 0;
+                fprintf(stderr, "[rstr2] at pa %llx: %s\n", (unsigned long long)(pa8 + o), sb); } }
+            fprintf(stderr, "[rstr2-count] %u\n", cnt); } }
         { /* 0.4.681 diagnostic (changes nothing): is a generic NVMe stack inside the kernelcache? is there a kext resource request? Scan the kernel image area of RAM for these strings and print VA + context (VA = PA + 0xfffffff007004000 - 0x801004000). */
           static const char *nd[] = { "IONVMeFamily", "IONVMeController", "IONVMe", "AppleNVMe", "AppleANS2NVMeController", "AppleANS2CGNVMeController", "ANS2Endpoint", "OSKextRequestResource", "equestResource", "requested resource", "kextd", "apcie", "AppleT8020PCIe", "IOPCIFamily", "NAND service", "RTBuddyFirmwareBundle", "ans,", "nvme" };
           unsigned cnt[sizeof nd / sizeof nd[0]] = { 0 };
