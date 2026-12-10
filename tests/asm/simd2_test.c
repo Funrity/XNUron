@@ -66,7 +66,21 @@ static int t_idx(void) {
       if (vfmas_laneq_f32(FA[2], FA[0], vld1q_f32(FB), 2) != __builtin_fmaf(FA[0], FB[2], FA[2])) return 48; }
     return 0;
 }
+/* 0.4.776: SADDLP/UADDLP/SADALP/UADALP (pairwise add long, +accumulate) - APFS's Fletcher64 uses them */
+static int t_padd(void) {
+    u16 r16[8], e16[8]; u32 r32[4], e32[4]; u64 r64[2], e64[2]; int n;
+    vst1q_u16(r16, vpaddlq_u8(vld1q_u8(A8))); NOVEC for (int i = 0; i < 8; i++) e16[i] = (u16)((u16)A8[2 * i] + A8[2 * i + 1]); for (n = 0; n < 8; n++) if (r16[n] != e16[n]) return 101;
+    vst1q_s16((s16 *)r16, vpaddlq_s8(vld1q_s8((s8 *)A8))); NOVEC for (int i = 0; i < 8; i++) e16[i] = (u16)(s16)((s16)(s8)A8[2 * i] + (s16)(s8)A8[2 * i + 1]); for (n = 0; n < 8; n++) if (r16[n] != e16[n]) return 102;
+    vst1q_u32(r32, vpaddlq_u16(vld1q_u16(A16))); NOVEC for (int i = 0; i < 4; i++) e32[i] = (u32)A16[2 * i] + A16[2 * i + 1]; for (n = 0; n < 4; n++) if (r32[n] != e32[n]) return 103;
+    vst1q_u64(r64, vpaddlq_u32(vld1q_u32(A32))); NOVEC for (int i = 0; i < 2; i++) e64[i] = (u64)A32[2 * i] + A32[2 * i + 1]; for (n = 0; n < 2; n++) if (r64[n] != e64[n]) return 104;
+    vst1q_s64((s64 *)r64, vpaddlq_s32(vld1q_s32(S32))); NOVEC for (int i = 0; i < 2; i++) e64[i] = (u64)((s64)S32[2 * i] + (s64)S32[2 * i + 1]); for (n = 0; n < 2; n++) if (r64[n] != e64[n]) return 105;
+    vst1q_u64(r64, vpadalq_u32(vcombine_u64(vcreate_u64(A32[0] * 0x100000001ull), vcreate_u64(~0ull)), vld1q_u32(B32))); e64[0] = A32[0] * 0x100000001ull + (u64)B32[0] + B32[1]; e64[1] = ~0ull + (u64)B32[2] + B32[3]; for (n = 0; n < 2; n++) if (r64[n] != e64[n]) return 106;
+    vst1q_u32(r32, vpadalq_u16(vld1q_u32(A32), vld1q_u16(B16))); NOVEC for (int i = 0; i < 4; i++) e32[i] = A32[i] + B16[2 * i] + B16[2 * i + 1]; for (n = 0; n < 4; n++) if (r32[n] != e32[n]) return 107;
+    vst1q_s16((s16 *)r16, vpadalq_s8(vld1q_s16((s16 *)A16), vld1q_s8((s8 *)B8))); NOVEC for (int i = 0; i < 8; i++) e16[i] = (u16)((s16)A16[i] + (s16)(s8)B8[2 * i] + (s16)(s8)B8[2 * i + 1]); for (n = 0; n < 8; n++) if (r16[n] != e16[n]) return 108;
+    vst1_u16(r16, vpaddl_u8(vld1_u8(A8))); NOVEC for (int i = 0; i < 4; i++) e16[i] = (u16)((u16)A8[2 * i] + A8[2 * i + 1]); for (n = 0; n < 4; n++) if (r16[n] != e16[n]) return 109;
+    return 0;
+}
 int cmain(void) {
-    for (int round = 0; round < 6; round++) { fill(); int r = t_diff(); if (r) return r; r = t_idx(); if (r) return r; }
+    for (int round = 0; round < 6; round++) { fill(); int r = t_diff(); if (r) return r; r = t_idx(); if (r) return r; r = t_padd(); if (r) return r; }
     return 0;
 }

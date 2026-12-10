@@ -398,6 +398,17 @@ static int simd_2misc(A64 *c, uint32_t i, bool scalar) {
         for (int b = 0; b < dsz; b++) { int base = b / grp * grp, off = b % grp; res[base + (grp - es - (off / es) * es) + (off % es)] = A[b]; }
         vstore_res(c, rd, res, Q); return 0;
     }
+    case 0x02: case 0x06: {                                      /* SADDLP/UADDLP, SADALP/UADALP (0.4.776, for APFS Fletcher64) */
+        if (size == 3 || scalar) return unimpl_simd(c, i);
+        int ds = es * 2, ne = dsz / ds; uint8_t D[16]; memcpy(D, VB(c, rd), 16);
+        for (int e = 0; e < ne; e++) {
+            uint64_t x0 = lane_get(A, es, 2 * e), x1 = lane_get(A, es, 2 * e + 1), r;
+            if (U) r = x0 + x1; else r = (uint64_t)(sxl(x0, es) + sxl(x1, es));
+            if (op == 0x06) r += lane_get(D, ds, e);
+            lane_set(res, ds, e, r & lmask(ds));
+        }
+        vstore_res(c, rd, res, Q); return 0;
+    }
     case 0x05:
         if (!U) { if (size) return unimpl_simd(c, i); for (int b = 0; b < dsz; b++) res[b] = (uint8_t)__builtin_popcount(A[b]); }
         else if (size == 0) for (int b = 0; b < dsz; b++) res[b] = (uint8_t)~A[b];
