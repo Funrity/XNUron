@@ -1569,13 +1569,14 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
                 uint64_t vt = 0, f = 0; const uint64_t sz = c->dsk_bytes ? c->dsk_bytes : c->nh_disk_pages << 12;
                 if (c->nh_step == 5) { fn = 0xfffffff00813e260ull; a0 = 0; go = 1; }
                 else if (!c->nh_obj || rt_rd(c, c->nh_obj, &vt)) c->nh_step = 99;
-                else if (c->nh_step == 6) { fn = 0xfffffff00813f8c0ull; a0 = c->nh_obj; a1 = 0; a2 = sz; a3 = 4096; a4 = 0; a5 = 1; a6 = 1; go = 1; zstk = 1; nm = "LightweightVolumeManager_Media"; }
+                else if (c->nh_step == 6) { fn = 0xfffffff00813f8c0ull; a0 = c->nh_obj; a1 = 0; a2 = sz; a3 = c->dsk_bytes ? 512 : 4096; a4 = 0; a5 = 1; a6 = 1; go = 1; zstk = 1; nm = "LightweightVolumeManager_Media"; }
                 else if (c->nh_step == 7) { if (!rt_rd(c, vt + 856, &f)) { fn = f; a0 = c->nh_obj; a1 = c->nh_prov; go = 1; } else c->nh_step = 99; }
                 else if (c->nh_step == 8) { if (c->nh_key2 && !rt_rd(c, vt + 200, &f)) { fn = f; a0 = c->nh_obj; a1 = c->nh_key2; nm = "disk0"; go = 1; } else c->nh_step = 9; }
                 else if (c->nh_step == 9) { if (!rt_rd(c, vt + 664, &f)) { fn = f; a0 = c->nh_obj; a1 = 0; go = 1; } else c->nh_step = 99; }
                 if (fn && (fn >> 32) != 0xfffffff0ull) { go = 0; c->nh_step = 99; }
             }
             /* 0.4.770 MODELLED child media: the partition restored's ramrod_probe_media looks for under disk0 (Content Hint = APFS container GUID 7C3457EF-0000-11AA-AA11-00306543ECAC, BSD Name disk0s1, not whole), same alloc/init/attach/setProperty/register sequence, attached to the disk0 media */
+            if (c->dsk_bytes && c->nh_step >= 10 && c->nh_step < 16) c->nh_step = 16;   /* rootfs: the real IOGUIDPartitionScheme publishes the partitions from the DMG's GPT (512-byte blocks) */
             if (c->nh_step >= 10 && c->nh_step < 16 && !go) {
                 uint64_t vt = 0, f = 0; const uint64_t sz = c->dsk_bytes ? c->dsk_bytes : c->nh_disk_pages << 12;
                 if (c->nh_step == 10) { fn = 0xfffffff00813e260ull; a0 = 0; go = 1; }
