@@ -484,7 +484,7 @@ int main(int argc, char **argv) {
             size_t L = strlen(rn); unsigned cnt = 0;
             for (uint64_t pa8 = 0x800000000ull; pa8 < 0x900000000ull && cnt < 4; pa8 += 0x100000) { uint8_t *q8 = a64m_ram_at(m, pa8, 0x100100); if (!q8) continue;
               for (uint32_t o = 0; o < 0x100000 && cnt < 4; o++) { if (q8[o] != (uint8_t)rn[0] || memcmp(q8 + o, rn, L)) continue; cnt++;
-                char sb[1500]; unsigned b0 = o >= 500u ? 500u : o; size_t cl = 0; for (unsigned z = 0; z < b0 + L + 200 && cl < 1499; z++) { unsigned char ch = q8[o - b0 + z]; sb[cl++] = (ch >= 32 && ch < 127) ? (char)ch : '.'; } sb[cl] = 0;
+                char sb[3100]; unsigned b0 = o >= 300u ? 300u : o; size_t cl = 0; for (unsigned z = 0; z < b0 + L + 2400 && cl < 3099; z++) { unsigned char ch = q8[o - b0 + z]; sb[cl++] = (ch >= 32 && ch < 127) ? (char)ch : '.'; } sb[cl] = 0;
                 fprintf(stderr, "[rstr2] at pa %llx: %s\n", (unsigned long long)(pa8 + o), sb); } }
             fprintf(stderr, "[rstr2-count] %u\n", cnt); } }
         { /* 0.4.681 diagnostic (changes nothing): is a generic NVMe stack inside the kernelcache? is there a kext resource request? Scan the kernel image area of RAM for these strings and print VA + context (VA = PA + 0xfffffff007004000 - 0x801004000). */
