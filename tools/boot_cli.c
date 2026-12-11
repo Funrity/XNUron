@@ -481,9 +481,9 @@ int main(int argc, char **argv) {
               for (uint32_t o = 0; o < 0x100000; o += 8) { uint64_t w; memcpy(&w, q8 + o, 8); if (w != val) continue; if (++cnt <= 12) { uint64_t q[4]; memcpy(q, q8 + o, 32); fprintf(stderr, "[rq2] pa %llx: %llx %llx %llx %llx\n", (unsigned long long)(pa8 + o), (unsigned long long)q[0], (unsigned long long)q[1], (unsigned long long)q[2], (unsigned long long)q[3]); } } }
             fprintf(stderr, "[rq2-count] %u\n", cnt); } }
         { const char *rn = getenv("XN_RSTR2"); if (rn && *rn) { /* 0.4.777 diagnostic (changes nothing): scan all guest RAM for one string (e.g. an IOKit personality in the prelink plist), 4 hits, 700 bytes of context around each */
-            size_t L = strlen(rn); unsigned cnt = 0;
-            for (uint64_t pa8 = 0x800000000ull; pa8 < 0x900000000ull && cnt < 4; pa8 += 0x100000) { uint8_t *q8 = a64m_ram_at(m, pa8, 0x100100); if (!q8) continue;
-              for (uint32_t o = 0; o < 0x100000 && cnt < 4; o++) { if (q8[o] != (uint8_t)rn[0] || memcmp(q8 + o, rn, L)) continue; cnt++;
+            size_t L = strlen(rn); unsigned cnt = 0, nmax = getenv("XN_RSTR2N") ? (unsigned)atoi(getenv("XN_RSTR2N")) : 4;
+            for (uint64_t pa8 = 0x800000000ull; pa8 < 0x900000000ull && cnt < nmax; pa8 += 0x100000) { uint8_t *q8 = a64m_ram_at(m, pa8, 0x100100); if (!q8) continue;
+              for (uint32_t o = 0; o < 0x100000 && cnt < nmax; o++) { if (q8[o] != (uint8_t)rn[0] || memcmp(q8 + o, rn, L)) continue; cnt++;
                 char sb[3100]; unsigned b0 = o >= 300u ? 300u : o; size_t cl = 0; for (unsigned z = 0; z < b0 + L + 2400 && cl < 3099; z++) { unsigned char ch = q8[o - b0 + z]; sb[cl++] = (ch >= 32 && ch < 127) ? (char)ch : '.'; } sb[cl] = 0;
                 fprintf(stderr, "[rstr2] at pa %llx: %s\n", (unsigned long long)(pa8 + o), sb); } }
             fprintf(stderr, "[rstr2-count] %u\n", cnt); } }
