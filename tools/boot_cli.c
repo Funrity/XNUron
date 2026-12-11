@@ -475,6 +475,11 @@ int main(int argc, char **argv) {
               char b2[64]; memcpy(b2, q8 + o, l); b2[l] = 0; int hit = 0; for (unsigned k = 0; k < sizeof tok / sizeof tok[0]; k++) if (strstr(b2, tok[k])) hit = 1; if (!hit || strchr(b2, '%') || strchr(b2, ':')) continue;
               fprintf(stderr, "[stcls] %s\n", b2); nst++; } } }
         fprintf(stderr, "[boot-req] 0.4.675 modelled boot request: state %u (0 not issued, 1 issued, 2 returned) rtbuddy %llx\n", c7->bt_n, (unsigned long long)c7->bt_obj);
+        { const char *rq = getenv("XN_RQ2"); if (rq && *rq) { /* 0.4.777 diagnostic: find 8-aligned qwords == value in guest RAM (objects whose vtable pointer is the value), print pa and the first 4 qwords */
+            uint64_t val = strtoull(rq, NULL, 16); unsigned cnt = 0;
+            for (uint64_t pa8 = 0x800000000ull; pa8 < 0x900000000ull; pa8 += 0x100000) { uint8_t *q8 = a64m_ram_at(m, pa8, 0x100100); if (!q8) continue;
+              for (uint32_t o = 0; o < 0x100000; o += 8) { uint64_t w; memcpy(&w, q8 + o, 8); if (w != val) continue; if (++cnt <= 12) { uint64_t q[4]; memcpy(q, q8 + o, 32); fprintf(stderr, "[rq2] pa %llx: %llx %llx %llx %llx\n", (unsigned long long)(pa8 + o), (unsigned long long)q[0], (unsigned long long)q[1], (unsigned long long)q[2], (unsigned long long)q[3]); } } }
+            fprintf(stderr, "[rq2-count] %u\n", cnt); } }
         { const char *rn = getenv("XN_RSTR2"); if (rn && *rn) { /* 0.4.777 diagnostic (changes nothing): scan all guest RAM for one string (e.g. an IOKit personality in the prelink plist), 4 hits, 700 bytes of context around each */
             size_t L = strlen(rn); unsigned cnt = 0;
             for (uint64_t pa8 = 0x800000000ull; pa8 < 0x900000000ull && cnt < 4; pa8 += 0x100000) { uint8_t *q8 = a64m_ram_at(m, pa8, 0x100100); if (!q8) continue;
