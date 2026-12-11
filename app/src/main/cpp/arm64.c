@@ -1453,7 +1453,7 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
     if (!ok && c->io_fail < 4) fprintf(stderr, "[io-hle] fail med=%llx start=%llx d=%llx size=%llx base=%llx len=%llx rarr=%llx rcnt=%llx comp=%llx\n", (unsigned long long)med, (unsigned long long)start, (unsigned long long)d, (unsigned long long)size, (unsigned long long)base, (unsigned long long)len, (unsigned long long)rarr, (unsigned long long)rcnt, (unsigned long long)comp);
     if (!ok) { c->io_fail++; c->x[0] = 0xe00002bcull; c->pc = lr; c->steps++; return 1; }
     if (wr) c->io_wr += len; else c->io_rd += len;
-    if (c->io_calls <= 200) fprintf(stderr, "[io-trace] %s media=%llx base=%llx start=%llx len=%llx first8=%016llx\n", wr ? "W" : "R", (unsigned long long)med, (unsigned long long)base, (unsigned long long)start, (unsigned long long)len, 0ull);
+    if (c->io_calls <= 2000) fprintf(stderr, "[io-trace] %s media=%llx base=%llx start=%llx len=%llx first8=%016llx\n", wr ? "W" : "R", (unsigned long long)med, (unsigned long long)base, (unsigned long long)start, (unsigned long long)len, 0ull);
     uint64_t tgt = 0, act = 0, par = 0;
     if (comp && !rt_rd(c, comp, &tgt) && !rt_rd(c, comp + 8, &act) && !rt_rd(c, comp + 16, &par) && (act >> 32) == 0xfffffff0ull && c->io_n < 8) {
         c->io_sp[c->io_n] = c->sp; c->io_lr[c->io_n++] = lr;
