@@ -969,7 +969,7 @@ A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
     a64m_cpu(m)->nosplit = getenv("XN_NOSPLIT") != NULL;   /* 0.4.759 */
     a64m_cpu(m)->noic = getenv("XN_NOIC") != NULL;   /* 0.4.759 */
     a64m_cpu(m)->callnat = getenv("XN_CALLDIAG") == NULL;   /* 0.4.758 */
-    { const char *tp = getenv("XN_TRACEPC"); A64 *tc = a64m_cpu(m); while (tp && *tp && tc->trcp_n < 32) { char *e; tc->trcp[tc->trcp_n++] = 0xfffffff000000000ull | strtoull(tp, &e, 16); tp = *e == ',' ? e + 1 : e; if (e == tp - 0 && *e != ',') break; } }
+    { const char *tp = getenv("XN_TRACEPC"); A64 *tc = a64m_cpu(m); while (tp && *tp && tc->trcp_n < 32) { char *e; tc->trcp[tc->trcp_n++] = 0xfffffff000000000ull | strtoull(tp, &e, 16); tp = (*e == ',' || *e == ':') ? e + 1 : e; if (e == tp - 0 && *e != ',' && *e != ':') break; } }
     a64m_cpu(m)->sha_pc = (getenv("XN_NOHLE") || getenv("XN_NOSHA")) ? 0 : 0xfffffff0081d6460ull;   /* 0.4.761: kernel SHA-256 block function replaced by C (hash-verified, exact steps) */
     a64m_cpu(m)->hle_pc = getenv("XN_NOHLE") ? 0 : 0xfffffff007b859b4ull;   /* 0.4.752: video-console glyph painter replaced by C (verified by hash, exact steps) */
     a64m_cpu(m)->jmp_pc = 0xfffffff0080eaaacull; a64m_cpu(m)->jmp_to = 0xfffffff0080eaaf0ull;
