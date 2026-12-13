@@ -61,7 +61,7 @@ on:
         description: "perf record of the run (function and hottest instructions), appended to boot.err"
         default: "false"
       rootfs:
-        description: "XN_ROOTFS: no restore ramdisk; the IPSW OS dmg (APFS rootfs) is the read-through backing of disk0, boot-args rd=disk0s1s1"
+        description: "XN_ROOTFS: no restore ramdisk; the IPSW OS dmg (APFS rootfs) is the read-through backing of disk0, boot-args rd=disk0s2s1 (the APFS partition is GPT #2)"
         default: "false"
       peek:
         description: "XN_PEEK: kernel words after the run, e.g. **9188628:140 (see boot_cli.c)"
