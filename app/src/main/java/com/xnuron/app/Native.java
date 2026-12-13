@@ -39,6 +39,8 @@ public final class Native {
     public static native void setVideoSize(int w, int h);
     /** 0.4.745: 0 = native code, 1 = C block engine only (XN_NONAT), 2 = interpreter only (XN_NOJIT); read when the next run starts. */
     public static native void setEngine(int mode);
+    /** 0.4.778: true = the IPSW's OS dmg (APFS rootfs, rd=disk0s2s1) is the root disk instead of the restore ramdisk; read when the next run starts. */
+    public static native void setRootfs(boolean on);
     public static native void touch(long h, int x, int y, boolean down);
 
     public static native String inspect(byte[] data, int[] flags);

@@ -40,6 +40,10 @@ final class Ui {
         try { return c.getSharedPreferences("xnuron", Context.MODE_PRIVATE).getInt("scheme", 0); } catch (RuntimeException e) { return 0; }
     }
     /** 0.4.85: framebuffer of the IPSW attempt: 0 = 270x480, 1 = 540x960 (default), 2 = 1080x1920. Applies to the next start. */
+    /** 0.4.778: 0 = restore ramdisk as root (default), 1 = full APFS rootfs from the IPSW OS dmg. */
+    static int rootfs(Context c) {
+        try { return Math.max(0, Math.min(1, c.getSharedPreferences("xnuron", Context.MODE_PRIVATE).getInt("rootfs", 0))); } catch (RuntimeException e) { return 0; }
+    }
     /** 0.4.745: execution engine of the next start: 0 = native code (default), 1 = C block engine (no native code), 2 = plain interpreter. For A/B timing on the device. */
     static int engine(Context c) {
         try { return Math.max(0, Math.min(2, c.getSharedPreferences("xnuron", Context.MODE_PRIVATE).getInt("engine", 0))); } catch (RuntimeException e) { return 0; }

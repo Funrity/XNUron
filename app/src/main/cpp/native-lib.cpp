@@ -149,6 +149,7 @@ JNI(jlong, frame)(JNIEnv *env, jclass, jlong h, jintArray pixels) {
 }
 JNI(jint, fbWidth)(JNIEnv *, jclass) { return a64m_video_w(); }
 JNI(jint, fbHeight)(JNIEnv *, jclass) { return a64m_video_h(); }
+JNI(void, setRootfs)(JNIEnv *, jclass, jboolean on) { if (on) { setenv("XN_ROOTFS", "1", 1); setenv("XN_NOUSB", "1", 1); } else { unsetenv("XN_ROOTFS"); unsetenv("XN_NOUSB"); } }   /* 0.4.778: full APFS rootfs instead of the restore ramdisk (boot-args rd=disk0s2s1) */
 JNI(void, setEngine)(JNIEnv *, jclass, jint mode) { if (mode == 1) setenv("XN_NONAT", "1", 1); else unsetenv("XN_NONAT"); if (mode == 2) setenv("XN_NOJIT", "1", 1); else unsetenv("XN_NOJIT"); }
 JNI(void, setVideoSize)(JNIEnv *, jclass, jint w, jint h) { a64m_set_video_size(w, h); }
 
