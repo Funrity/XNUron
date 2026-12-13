@@ -92,7 +92,11 @@ static int fd_read(void *ud, uint64_t off, void *buf, size_t len);
 static sigjmp_buf g_jb; static volatile sig_atomic_t g_guard = 0; static volatile uintptr_t g_fault_addr = 0; static std::string g_create_err;
 static void segv_h(int sig, siginfo_t *si, void *) { if (g_guard) { g_fault_addr = (uintptr_t)si->si_addr; g_guard = 0; siglongjmp(g_jb, sig); } signal(sig, SIG_DFL); raise(sig); }
 JNI(jlong, createIpswAttempt)(JNIEnv *, jclass, jint fd, jlong size) {
-    int f = fd; g_create_err.clear(); g_attempt_last[0] = 0;
+    /* 0.4.779: the machine keeps this reader for its whole life (the IPSW'S OS dmg is read lazily while the guest runs: XN_ROOTFS), but the Java side closes its
+       ParcelFileDescriptor right after this call and the old local `int f` was a dangling pointer. Own a duplicate of the descriptor in a static slot instead
+       (replaced at the next attempt; the previous machine is destroyed before a new one is started). */
+    static int *s_fdp = nullptr; if (s_fdp) { close(*s_fdp); delete s_fdp; s_fdp = nullptr; }
+    int d = dup(fd); if (d < 0) d = fd; s_fdp = new int(d); int &f = *s_fdp; g_create_err.clear(); g_attempt_last[0] = 0;
     struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = segv_h; sa.sa_flags = SA_SIGINFO | SA_NODEFER; sigemptyset(&sa.sa_mask);
     struct sigaction o1, o2; sigaction(SIGSEGV, &sa, &o1); sigaction(SIGBUS, &sa, &o2);
     jlong r = 0; volatile int sig = sigsetjmp(g_jb, 1);
