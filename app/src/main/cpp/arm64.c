@@ -1628,7 +1628,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
     }
     if (__builtin_expect(c->hle_pc != 0, 0) && pc == c->hle_pc && hle_try(c) > 0) return 1;
     if (__builtin_expect(c->sha_pc != 0, 0) && pc == c->sha_pc && sha_try(c) > 0) return 1;
-    if (__builtin_expect(c->xsw_pc != 0, 0) && pc == c->xsw_pc && c->xsw_n < 12) { /* 0.4.777 diag XN_BTRANGE: at the context-switch entry print the frame-pointer chain when it passes through [bt_lo, bt_hi) */
+    if (__builtin_expect(c->xsw_pc != 0, 0) && pc == c->xsw_pc && c->xsw_n < 40 && c->steps >= c->xsw_min) { /* 0.4.777 diag XN_BTRANGE: at the context-switch entry print the frame-pointer chain when it passes through [bt_lo, bt_hi) */
         uint64_t fp = c->x[29], rets[28]; int n = 0, hit = 0; rets[n++] = c->x[30]; for (int k = 0; k < 26 && fp; k++) { uint64_t nf = 0, rl = 0; if (rt_rd(c, fp, &nf) || rt_rd(c, fp + 8, &rl)) break; rl &= 0xfffffffffull; rets[n++] = rl; if (nf <= fp) break; fp = nf; }
         for (int k = 0; k < n; k++) if ((rets[k] & 0xfffffffffull) >= c->xsw_lo && (rets[k] & 0xfffffffffull) < c->xsw_hi) hit = 1;
         if (hit) { c->xsw_n++; fprintf(stderr, "[sw-bt]"); for (int k = 0; k < n; k++) fprintf(stderr, " %llx", (unsigned long long)(rets[k] & 0xfffffffffull)); fprintf(stderr, "\n"); } }
