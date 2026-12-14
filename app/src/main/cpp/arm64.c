@@ -1461,6 +1461,10 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
            (8 bytes each, ppnum in the low 32 bits) inside the ioGMDData that sits inline at d+0x138 (pointer at d+288), the first entry 24 bytes into it. ppnum is in
            16 KiB pages (pa = ppn << 14); the kernel reaches RAM through a linear map whose offset is calibrated from the descriptor object itself. */
         uint64_t gmd = 0, dpa = 0; int u = !rt_rd(c, d + 288, &gmd) && (gmd >> 36) == 0xffffffeull && (MMU_ON(c) ? xlate(c, d, &dpa) < 0 : 0);
+        if (!u && MMU_ON(c) && xlate(c, d, &dpa) < 0) {   /* the ioGMDData is not inline: _memoryEntries (an OSData at d+144) points at it (data pointer at +24) */
+            uint64_t od = 0; gmd = 0;
+            if (!rt_rd(c, d + 144, &od) && (od >> 36) == 0xffffffeull && !rt_rd(c, od + 24, &gmd) && (gmd >> 36) == 0xffffffeull) u = 1;
+            if (c->io_fail < 6) { uint64_t g[8]; for (int z = 0; z < 8; z++) { g[z] = 0; rt_rd(c, gmd + 8 * z, &g[z]); } fprintf(stderr, "[io-upl2] od=%llx gmd=%llx u=%d:", (unsigned long long)od, (unsigned long long)gmd, u); for (int z = 0; z < 8; z++) fprintf(stderr, " %llx", (unsigned long long)g[z]); fprintf(stderr, "\n"); } }
         if (u) { uint64_t delta = d - dpa, done = 0; unsigned np = (unsigned)((len + 0x3fff) >> 14); u = np >= 1 && np <= 64;
             uint8_t *buf = u ? malloc(len) : NULL; if (!buf) u = 0;
             if (u) { ds_rw(c, base + start, buf, len, 0);
