@@ -1465,7 +1465,7 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
             uint8_t *buf = u ? malloc(len) : NULL; if (!buf) u = 0;
             if (u) { ds_rw(c, base + start, buf, len, 0);
                 for (unsigned k = 0; k < np && u; k++) { uint64_t ent = 0; if (rt_rd(c, gmd + 24 + 8 * k, &ent)) { u = 0; break; } uint64_t pa = (ent & 0xffffffffull) << 14, va = pa + delta, n = len - done > 0x4000 ? 0x4000 : len - done;
-                    int wf = (pa < 0x800000000ull || pa >= 0x900000000ull) ? -2 : hle_wrbuf(c, va, buf + done, n); if (c->io_fail < 4) fprintf(stderr, "[io-upl] k=%u ent=%llx pa=%llx va=%llx wf=%d\n", k, (unsigned long long)ent, (unsigned long long)pa, (unsigned long long)va, wf); if (wf) { u = 0; break; } done += n; }
+                    int wf = (pa < 0x800000000ull || pa >= 0x900000000ull) ? -2 : ({ uint8_t *hp = ptr(c, pa, n); hp ? (memcpy(hp, buf + done, n), jit_store_chk(c, hp, n), 0) : -3; }); if (c->io_fail < 4) fprintf(stderr, "[io-upl] k=%u ent=%llx pa=%llx va=%llx wf=%d\n", k, (unsigned long long)ent, (unsigned long long)pa, (unsigned long long)va, wf); if (wf) { u = 0; break; } done += n; }
                 if (c->io_fail < 4) fprintf(stderr, "[io-upl] d=%llx np=%u delta=%llx ok=%d first8=%016llx\n", (unsigned long long)d, np, (unsigned long long)delta, u, (unsigned long long)(*(uint64_t *)buf)); free(buf); }
             if (u) ok = 1; } }
     if (!ok && c->io_fail < 4) fprintf(stderr, "[io-hle] fail med=%llx start=%llx d=%llx size=%llx base=%llx len=%llx rarr=%llx rcnt=%llx comp=%llx\n", (unsigned long long)med, (unsigned long long)start, (unsigned long long)d, (unsigned long long)size, (unsigned long long)base, (unsigned long long)len, (unsigned long long)rarr, (unsigned long long)rcnt, (unsigned long long)comp);
