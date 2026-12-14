@@ -1456,6 +1456,18 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
             else { ds_rw(c, off + done, tmp, rl, 0); if (hle_wrbuf(c, ra, tmp, rl)) ok = 0; }
             free(tmp); done += rl; }
         if (ok && done != len) ok = 0; }
+    if (!ok && !wr && rarr == 0 && rcnt == 0 && len && len <= (1u << 20) && !rt_rd(c, med + 168, &size) && start + len <= size) {
+        /* 0.4.780 MODELLED: a UPL-backed IOGeneralMemoryDescriptor (the vnode pager / vn_rdwr into a kernel buffer): no range array; the pages are an upl_page_info list
+           (8 bytes each, ppnum in the low 32 bits) inside the ioGMDData that sits inline at d+0x138 (pointer at d+272), the first entry 24 bytes into it. ppnum is in
+           16 KiB pages (pa = ppn << 14); the kernel reaches RAM through a linear map whose offset is calibrated from the descriptor object itself. */
+        uint64_t gmd = 0, dpa = 0; int u = !rt_rd(c, d + 272, &gmd) && (gmd >> 36) == 0xffffffeull && (MMU_ON(c) ? xlate(c, d, &dpa) >= 0 : 0);
+        if (u) { uint64_t delta = d - dpa, done = 0; unsigned np = (unsigned)((len + 0x3fff) >> 14); u = np >= 1 && np <= 64;
+            uint8_t *buf = u ? malloc(len) : NULL; if (!buf) u = 0;
+            if (u) { ds_rw(c, base + start, buf, len, 0);
+                for (unsigned k = 0; k < np && u; k++) { uint64_t ent = 0; if (rt_rd(c, gmd + 24 + 8 * k, &ent)) { u = 0; break; } uint64_t pa = (ent & 0xffffffffull) << 14, va = pa + delta, n = len - done > 0x4000 ? 0x4000 : len - done;
+                    if (pa < 0x800000000ull || pa >= 0x900000000ull || hle_wrbuf(c, va, buf + done, n)) { u = 0; break; } done += n; }
+                if (c->io_fail < 4) fprintf(stderr, "[io-upl] d=%llx np=%u delta=%llx ok=%d first8=%016llx\n", (unsigned long long)d, np, (unsigned long long)delta, u, (unsigned long long)(*(uint64_t *)buf)); free(buf); }
+            if (u) ok = 1; } }
     if (!ok && c->io_fail < 4) fprintf(stderr, "[io-hle] fail med=%llx start=%llx d=%llx size=%llx base=%llx len=%llx rarr=%llx rcnt=%llx comp=%llx\n", (unsigned long long)med, (unsigned long long)start, (unsigned long long)d, (unsigned long long)size, (unsigned long long)base, (unsigned long long)len, (unsigned long long)rarr, (unsigned long long)rcnt, (unsigned long long)comp);
     if (!ok && c->io_fail < 4) { uint64_t q[40]; for (int k = 0; k < 40; k++) { q[k] = 0; rt_rd(c, d + 8 * k, &q[k]); } fprintf(stderr, "[io-desc] d=%llx:", (unsigned long long)d); for (int k = 0; k < 40; k++) fprintf(stderr, " %llx", (unsigned long long)q[k]); fprintf(stderr, "\n"); uint64_t v = 0; for (int k = 0; k < 40; k++) if ((q[k] >> 36) == 0xffffffeull && k > 0) { uint64_t qq[8]; for (int z = 0; z < 8; z++) qq[z] = 0, rt_rd(c, q[k] + 8 * z, &qq[z]); fprintf(stderr, "[io-desc] +%d -> %llx:", k * 8, (unsigned long long)q[k]); for (int z = 0; z < 8; z++) fprintf(stderr, " %llx", (unsigned long long)qq[z]); fprintf(stderr, "\n"); } (void)v; }
     if (!ok) { c->io_fail++; c->x[0] = 0xe00002bcull; c->pc = lr; c->steps++; return 1; }
