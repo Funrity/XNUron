@@ -140,7 +140,7 @@ typedef struct {
     uint64_t wfi_n, wfi_slept; uint64_t hist_pc; unsigned hist_n; uint64_t hist_lr[24], hist_x1[24], hist_cnt[24], hist_other;   /* diagnostic 0.4.138: histogram of (lr, x1) at every entry of one pc */
        /* diagnostic: x0..x6 and lr at each entry of one function */
     uint64_t vw_val; unsigned vw_n; struct { uint64_t pc, va, pa, lr, x[4]; uint8_t sz; } vw[8];   /* diagnostic: stores of a given value */
-    uint64_t sw_lo, sw_hi; unsigned sw_n; struct { uint64_t pc, addr, val; uint8_t sz; } sw[16]; uint64_t sw_x[4][31];   /* diagnostic: first stores to a physical range (kernel global) */
+    uint64_t xv_lo, xv_hi; unsigned xv_n; uint64_t sw_lo, sw_hi; unsigned sw_n; struct { uint64_t pc, addr, val; uint8_t sz; } sw[16]; uint64_t sw_x[4][31];   /* diagnostic: first stores to a physical range (kernel global) */
     uint64_t aw_val; unsigned aw_n; struct { uint64_t steps, pc, tgt, x1, x2; char kind; } aw[48];   /* diagnostic: calls with x0/x1 == value, returns with x0 == value */
     uint64_t bh_lo, bh_hi; unsigned bh_n; struct { uint64_t steps, pc, lr, lr2, off, val; uint8_t sz, wr; } bh[64];   /* diagnostic: history of accesses to a physical block */
     uint64_t watch_lo, watch_hi; unsigned watch_n; struct { uint64_t pc, addr, val; uint8_t wr, sz; } watch[24];   /* diagnostic: accesses to a physical range (boot_args) */
