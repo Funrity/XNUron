@@ -1460,6 +1460,13 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
         /* 0.4.780 MODELLED: a UPL-backed IOGeneralMemoryDescriptor (the vnode pager / vn_rdwr into a kernel buffer): no range array; the pages are an upl_page_info list
            (8 bytes each, ppnum in the low 32 bits) inside the ioGMDData that sits inline at d+0x138 (pointer at d+288), the first entry 24 bytes into it. ppnum is in
            16 KiB pages (pa = ppn << 14); the kernel reaches RAM through a linear map whose offset is calibrated from the descriptor object itself. */
+        {   /* 0.4.781 MODELLED: the destination of a UPL-backed IOGeneralMemoryDescriptor is the physical run described at d+152 = { ppnum (16 KiB units) << 32 | page count }; the ioGMDData page list is stale/shared. */
+            uint64_t e19 = 0; unsigned cnt = 0;
+            if (!rt_rd(c, d + 152, &e19)) { uint64_t ppn = e19 >> 32; cnt = (unsigned)(e19 & 0xffffffffu); uint64_t pa = ppn << 14, np2 = (len + 0x3fff) >> 14;
+                if (ppn && cnt == np2 && cnt <= 64 && pa >= 0x800000000ull && pa + len <= 0x900000000ull) { uint8_t *buf = malloc(len); uint8_t *hp = buf ? ptr(c, pa, len) : NULL;
+                    if (hp) { ds_rw(c, base + start, buf, len, 0); memcpy(hp, buf, len); jit_store_chk(c, hp, len); ok = 1; if (c->io_fail < 4 || c->io_calls < 40) fprintf(stderr, "[io-upl3] d=%llx pa=%llx cnt=%u len=%llx first8=%016llx\n", (unsigned long long)d, (unsigned long long)pa, cnt, (unsigned long long)len, (unsigned long long)(*(uint64_t *)buf)); }
+                    free(buf); } } }
+        if (!ok) {
         uint64_t gmd = 0, dpa = 0; int u = !rt_rd(c, d + 288, &gmd) && (gmd >> 36) == 0xffffffeull && (MMU_ON(c) ? xlate(c, d, &dpa) < 0 : 0);
         if (!u && MMU_ON(c) && xlate(c, d, &dpa) < 0) {   /* the ioGMDData is not inline: _memoryEntries (an OSData at d+144) points at it (data pointer at +24) */
             uint64_t od = 0; gmd = 0;
@@ -1474,6 +1481,7 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
                 if (c->io_fail < 4) { uint64_t q[72], g[16]; for (int k = 0; k < 72; k++) { q[k] = 0; rt_rd(c, d + 8 * k, &q[k]); } for (int z = 0; z < 16; z++) { g[z] = 0; rt_rd(c, gmd + 8 * z, &g[z]); } fprintf(stderr, "[io-updesc] d=%llx:", (unsigned long long)d); for (int k = 0; k < 72; k++) fprintf(stderr, " %llx", (unsigned long long)q[k]); fprintf(stderr, "\n[io-upgmd] gmd=%llx:", (unsigned long long)gmd); for (int z = 0; z < 16; z++) fprintf(stderr, " %llx", (unsigned long long)g[z]); fprintf(stderr, "\n"); }
                 if (c->io_fail < 4) fprintf(stderr, "[io-upl] d=%llx np=%u delta=%llx ok=%d first8=%016llx\n", (unsigned long long)d, np, (unsigned long long)delta, u, (unsigned long long)(*(uint64_t *)buf)); if (c->io_fail < 4) { fprintf(stderr, "[io-upl] hex:"); for (int q = 0; q < 96 && q < (int)len; q++) fprintf(stderr, "%s%02x", (q & 15) ? "" : "\n[io-upl] ", buf[q]); fprintf(stderr, "\n"); } free(buf); }
             if (u) ok = 1; } }
+        }
     if (!ok && c->io_fail < 4) fprintf(stderr, "[io-hle] fail med=%llx start=%llx d=%llx size=%llx base=%llx len=%llx rarr=%llx rcnt=%llx comp=%llx\n", (unsigned long long)med, (unsigned long long)start, (unsigned long long)d, (unsigned long long)size, (unsigned long long)base, (unsigned long long)len, (unsigned long long)rarr, (unsigned long long)rcnt, (unsigned long long)comp);
     if (!ok && c->io_fail < 4) { uint64_t q[72]; for (int k = 0; k < 72; k++) { q[k] = 0; rt_rd(c, d + 8 * k, &q[k]); } fprintf(stderr, "[io-desc] d=%llx:", (unsigned long long)d); for (int k = 0; k < 72; k++) fprintf(stderr, " %llx", (unsigned long long)q[k]); fprintf(stderr, "\n"); uint64_t v = 0; for (int k = 0; k < 72; k++) if ((q[k] >> 36) == 0xffffffeull && k > 0) { uint64_t qq[24]; for (int z = 0; z < 24; z++) qq[z] = 0, rt_rd(c, q[k] + 8 * z, &qq[z]); fprintf(stderr, "[io-desc] +%d -> %llx:", k * 8, (unsigned long long)q[k]); for (int z = 0; z < 24; z++) fprintf(stderr, " %llx", (unsigned long long)qq[z]); fprintf(stderr, "\n"); } (void)v; }
     if (!ok) { c->io_fail++; c->x[0] = 0xe00002bcull; c->pc = lr; c->steps++; return 1; }
