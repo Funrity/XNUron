@@ -436,7 +436,7 @@ public class MainActivity extends Activity {
         warnedUnsupported = false; kernelText.setLength(0); emuText.setLength(0); kernelOffset[0] = 0; emuOffset[0] = 0;
         kernelView.setText(""); refreshEmuView(); lastFrame = -1;
         { int[] rs = Ui.RES[Ui.resolution(this)]; Native.setVideoSize(rs[0], rs[1]); emu.resize(Native.fbWidth(), Native.fbHeight()); }   // 0.4.85: resolution setting, applies from this start
-        Native.setRootfs(Ui.rootfs(this) == 1);   // 0.4.778: root disk setting
+        Native.setRootfs(true);   // 0.4.782: always the full APFS rootfs, the restore ramdisk option is gone
         Native.setEngine(Ui.engine(this));   // 0.4.745: engine setting (A/B timing on the device), read when the machine is created
         emu.clear("No display output");
         run.setEnabled(false);
@@ -619,16 +619,6 @@ public class MainActivity extends Activity {
         resNote.setText("Size of the framebuffer handed to the guest in boot_args (MODELLED; a real iPhone XS panel is 1125\u00d72436). Applies to the next Start. Bigger = sharper but slower.");
         resNote.setPadding(t.dp(4), t.dp(8), t.dp(4), 0);
         box.addView(resNote);
-
-        box.addView(label("Root filesystem"));
-        box.addView(choices(new String[] { "Restore ramdisk", "Full rootfs (APFS)" }, Ui.rootfs(this), i -> {
-            Ui.save(this, "rootfs", i);
-            dlg.dismiss();
-        }));
-        TextView rfNote = t.text(this, 12f, t.onSurfaceVariant, false);
-        rfNote.setText("Restore ramdisk: the small restore RAM disk is the root (md0), as before. Full rootfs: the IPSW's OS disk image (APFS, read lazily from the IPSW) is the root disk, boot-arg rd=disk0s2s1; the kernel mounts the real iOS root and goes on towards /sbin/launchd. EXPERIMENTAL, MODELLED. The IPSW must contain the OS image as a stored (uncompressed) member. Applies to the next Start.");
-        rfNote.setPadding(t.dp(4), t.dp(8), t.dp(4), 0);
-        box.addView(rfNote);
 
         box.addView(label("Execution engine"));
         box.addView(choices(new String[] { "Native code", "Block engine", "Interpreter" }, Ui.engine(this), i -> {
