@@ -1438,6 +1438,16 @@ static void ds_rw(A64 *c, uint64_t off, uint8_t *buf, uint64_t len, int wr) {
         off += k; buf += k; len -= k; }
 }
 /* returns 1 when the hook consumed the step (pc/regs set) */
+/* 0.4.791: does the UPL's own page list (word 7 of the ioGMDData payload) differ from the contiguous run [ppn-cnt+1..ppn]? 1 = yes and the list is fully inside RAM (use it) */
+static int upl_list_differs(A64 *c, uint64_t d, unsigned cnt, uint64_t ppn) {
+    if (cnt < 2) return 0;
+    uint64_t od = 0, pl = 0, plist = 0;
+    if (rt_rd(c, d + 144, &od) || rt_rd(c, od + 24, &pl) || rt_rd(c, pl + 56, &plist) || (plist >> 36) != 0xffffffeull) return 0;
+    int diff = 0;
+    for (unsigned k = 0; k < cnt; k++) { uint64_t ew = 0; if (rt_rd(c, plist + 8 * (uint64_t)k, &ew)) return 0; uint64_t pp = (uint64_t)(uint32_t)ew << 14; if (pp < 0x800000000ull || pp + 0x4000 > 0x900000000ull) return 0; if ((uint32_t)ew != (uint32_t)(ppn - (cnt - 1) + k)) diff = 1; }
+    if (diff) { static int nlog; if (nlog++ < 20) fprintf(stderr, "[io-mism] d=%llx cnt=%u ppn=%llx list differs from the contiguous run\n", (unsigned long long)d, cnt, (unsigned long long)ppn); }
+    return diff;
+}
 static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
     if (c->x[30] == pc) {   /* continuation after the completion action returned */
         for (int k = 0; k < c->io_n; k++) if (c->io_sp[k] == c->sp) { c->x[0] = 0; c->pc = c->io_lr[k]; c->io_n--; c->io_sp[k] = c->io_sp[c->io_n]; c->io_lr[k] = c->io_lr[c->io_n]; c->steps++; return 1; }
@@ -1463,9 +1473,9 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
         {   /* 0.4.781 MODELLED: the destination of a UPL-backed IOGeneralMemoryDescriptor is the physical run described at d+152 = { ppnum (16 KiB units) << 32 | page count }; the ioGMDData page list is stale/shared. */
             uint64_t e19 = 0; unsigned cnt = 0;
             if (!rt_rd(c, d + 152, &e19)) { uint64_t ppn = e19 >> 32; cnt = (unsigned)(e19 & 0xffffffffu); uint64_t np2 = (len + 0x3fff) >> 14; uint64_t pa = (cnt ? ppn - (cnt - 1) : ppn) << 14; /* verified by the kernel's own copy-out: the run is [ppn-cnt+1 .. ppn], the data starts at its first page */
-                if (ppn && cnt == np2 && cnt <= 8192 && pa >= 0x800000000ull && pa + len <= 0x900000000ull) { uint8_t *buf = malloc(len); uint8_t *hp = (buf && cnt <= 64) ? ptr(c, pa, len) : NULL; /* cnt > 64: see the page-list path below */
+                if (ppn && cnt == np2 && cnt <= 8192 && pa >= 0x800000000ull && pa + len <= 0x900000000ull) { uint8_t *buf = malloc(len); int ldf = upl_list_differs(c, d, cnt, ppn); uint8_t *hp = (buf && cnt <= 64 && !ldf) ? ptr(c, pa, len) : NULL; /* cnt > 64: see the page-list path below */
                     if (hp) { ds_rw(c, base + start, buf, len, 0); memcpy(hp, buf, len); jit_store_chk(c, hp, len); ok = 1; if (c->io_fail < 4 || c->io_calls < 40) fprintf(stderr, "[io-upl3] d=%llx pa=%llx cnt=%u len=%llx first8=%016llx\n", (unsigned long long)d, (unsigned long long)pa, cnt, (unsigned long long)len, (unsigned long long)(*(uint64_t *)buf)); }
-                    if (cnt > 64 && !ok && buf) { /* 0.4.788: a big UPL is scattered: the real upl_page_info list (8 bytes each, ppnum in the low 32 bits, one per 16 KiB page) is
+                    if ((cnt > 64 || ldf) && !ok && buf) { /* 0.4.788: a big UPL is scattered: the real upl_page_info list (8 bytes each, ppnum in the low 32 bits, one per 16 KiB page) is
                            pointed at by word 7 of the ioGMDData payload (OSData at d+144, data pointer at +24); its last entry equals the ppn held at d+152 */
                         uint64_t od2 = 0, pl = 0, plist = 0, lastw = 0; int good = !rt_rd(c, d + 144, &od2) && !rt_rd(c, od2 + 24, &pl) && !rt_rd(c, pl + 56, &plist) && (plist >> 36) == 0xffffffeull
                             && !rt_rd(c, plist + 8 * (uint64_t)(cnt - 1), &lastw);
