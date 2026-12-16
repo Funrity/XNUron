@@ -1456,7 +1456,7 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
             else { ds_rw(c, off + done, tmp, rl, 0); if (hle_wrbuf(c, ra, tmp, rl)) ok = 0; }
             free(tmp); done += rl; }
         if (ok && done != len) ok = 0; }
-    if (!ok && !wr && rarr == 0 && rcnt == 0 && len && len <= (1u << 20) && !rt_rd(c, med + 168, &size) && start + len <= size) {
+    if (!ok && !wr && rarr == 0 && rcnt == 0 && len && len <= (1u << 24) && !rt_rd(c, med + 168, &size) && start + len <= size) {
         /* 0.4.780 MODELLED: a UPL-backed IOGeneralMemoryDescriptor (the vnode pager / vn_rdwr into a kernel buffer): no range array; the pages are an upl_page_info list
            (8 bytes each, ppnum in the low 32 bits) inside the ioGMDData that sits inline at d+0x138 (pointer at d+288), the first entry 24 bytes into it. ppnum is in
            16 KiB pages (pa = ppn << 14); the kernel reaches RAM through a linear map whose offset is calibrated from the descriptor object itself. */
