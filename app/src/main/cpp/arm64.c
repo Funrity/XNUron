@@ -1463,7 +1463,7 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
         {   /* 0.4.781 MODELLED: the destination of a UPL-backed IOGeneralMemoryDescriptor is the physical run described at d+152 = { ppnum (16 KiB units) << 32 | page count }; the ioGMDData page list is stale/shared. */
             uint64_t e19 = 0; unsigned cnt = 0;
             if (!rt_rd(c, d + 152, &e19)) { uint64_t ppn = e19 >> 32; cnt = (unsigned)(e19 & 0xffffffffu); uint64_t np2 = (len + 0x3fff) >> 14; uint64_t pa = (cnt ? ppn - (cnt - 1) : ppn) << 14; /* verified by the kernel's own copy-out: the run is [ppn-cnt+1 .. ppn], the data starts at its first page */
-                if (ppn && cnt == np2 && cnt <= 64 && pa >= 0x800000000ull && pa + len <= 0x900000000ull) { uint8_t *buf = malloc(len); uint8_t *hp = buf ? ptr(c, pa, len) : NULL;
+                if (ppn && cnt == np2 && cnt <= 8192 && pa >= 0x800000000ull && pa + len <= 0x900000000ull) { uint8_t *buf = malloc(len); uint8_t *hp = (buf && cnt <= 64) ? ptr(c, pa, len) : NULL;
                     if (hp) { ds_rw(c, base + start, buf, len, 0); memcpy(hp, buf, len); jit_store_chk(c, hp, len); ok = 1; if (c->io_fail < 4 || c->io_calls < 40) fprintf(stderr, "[io-upl3] d=%llx pa=%llx cnt=%u len=%llx first8=%016llx\n", (unsigned long long)d, (unsigned long long)pa, cnt, (unsigned long long)len, (unsigned long long)(*(uint64_t *)buf)); }
                     if (cnt > 64) { /* 0.4.786 diag: big UPL (not one contiguous run?): dump the ioGMDData payload and what it points at */
                         uint64_t od2 = 0, pl = 0, w[16]; rt_rd(c, d + 144, &od2); rt_rd(c, od2 + 24, &pl);
