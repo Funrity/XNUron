@@ -53,7 +53,7 @@ final class Ui {
     }
     /** 0.4.793: 0 = show the guest's own console picture (default), 1 = clean boot display (logo + indeterminate bar). */
     static int cleanBoot(Context c) {
-        try { return Math.max(0, Math.min(1, c.getSharedPreferences("xnuron", Context.MODE_PRIVATE).getInt("clean", 0))); } catch (RuntimeException e) { return 0; }
+        try { return Math.max(0, Math.min(2, c.getSharedPreferences("xnuron", Context.MODE_PRIVATE).getInt("clean", 0))); } catch (RuntimeException e) { return 0; }
     }
     static final int[][] RES = { { 270, 480 }, { 540, 960 }, { 1080, 1920 } };
     static void save(Context c, String key, Object v) {

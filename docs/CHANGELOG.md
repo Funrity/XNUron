@@ -1,5 +1,9 @@
 # История версий и разбор остановок
 
+## 0.4.795
+- Display: the scroll animation now chains (a frame that arrives while the previous scroll is still moving continues from the current position instead of jumping), detects scrolls up to 90% of the screen height and lengthens with the distance (55..120 ms).
+- New "Boot display" choice "Live text": the kernel log text (the same text as the Kernel tab) is drawn by the app itself with smooth gliding, so it is in step with the Kernel tab. The guest picture lags behind the log because the guest kernel draws its console late; long-press shows the guest picture.
+
 ## 0.4.794
 - Fix: on the second start of the same firmware the screen stayed empty. EmuView.clear() dropped a bitmap of the 3-bitmap pool, so after the second frame the frame worker waited forever for a free bitmap. clear() now returns it, and the worker allocates a new bitmap instead of waiting.
 

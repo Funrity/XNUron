@@ -484,7 +484,7 @@ public class MainActivity extends Activity {
                 handle = fh;
                 fileSub.setText(fname);
                 setRunning(true);
-                emu.setClean(Ui.cleanBoot(this) == 1);
+                emu.setMode(Ui.cleanBoot(this)); emu.clearLive();
                 emu.startPump(fh);
                 emuThread = new Thread(() -> {
                     while (true) {
@@ -520,7 +520,7 @@ public class MainActivity extends Activity {
         for (int guard = 0; guard < 64; guard++) {
             String k = Native.readLogKind(h, 1, kernelOffset);
             if (k.isEmpty()) break;
-            kernelText.append(k); gotK = true;
+            kernelText.append(k); emu.appendLive(k); gotK = true;
         }
         if (kernelText.length() > MAX_LOG_CHARS) kernelText.delete(0, kernelText.length() - MAX_LOG_CHARS);
         if (gotK) {
@@ -625,12 +625,12 @@ public class MainActivity extends Activity {
         box.addView(resNote);
 
         box.addView(label("Boot display"));
-        box.addView(choices(new String[] { "Guest text", "Clean (logo + bar)" }, Ui.cleanBoot(this), i -> {
+        box.addView(choices(new String[] { "Guest text", "Clean (logo + bar)", "Live text" }, Ui.cleanBoot(this), i -> {
             Ui.save(this, "clean", i);
             dlg.dismiss();
         }));
         TextView cleanNote = t.text(this, 12f, t.onSurfaceVariant, false);
-        cleanNote.setText("Clean hides the kernel's console text behind a neutral mark and an indeterminate bar (the real boot percentage is unknown, none is faked). The full log stays on the Kernel tab; long-press the screen to peek at the guest picture. Applies to the next Start.");
+        cleanNote.setText("Live text draws the kernel log itself, in step with the Kernel tab (the guest picture lags behind the log because the kernel draws its console late); long-press shows the guest picture. Clean hides the kernel's console text behind a neutral mark and an indeterminate bar (the real boot percentage is unknown, none is faked). The full log stays on the Kernel tab; long-press the screen to peek at the guest picture. Applies to the next Start.");
         cleanNote.setPadding(t.dp(4), t.dp(8), t.dp(4), 0);
         box.addView(cleanNote);
 
