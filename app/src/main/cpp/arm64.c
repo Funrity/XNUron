@@ -1438,6 +1438,43 @@ static void ds_rw(A64 *c, uint64_t off, uint8_t *buf, uint64_t len, int wr) {
         off += k; buf += k; len -= k; }
 }
 /* returns 1 when the hook consumed the step (pc/regs set) */
+
+/* 0.4.792 diagnostic ORACLE: once the code-signature blob of the dyld shared cache has been delivered (a >1 MiB read starting with the 0xfade0cc0 magic), every page
+   the io HLE delivers afterwards is hashed (SHA-256, 4 KiB) and looked up in that blob's code-slot table: a read whose pages are partly/all absent was delivered wrong. */
+static uint32_t csh_rotr(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
+static void csh_sha256(const uint8_t *m, size_t n, uint8_t out[32]) {
+    static const uint32_t K[64] = {0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2};
+    uint32_t h[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
+    uint8_t blk[128]; size_t full = n & ~(size_t)63, rem = n - full; memcpy(blk, m + full, rem); blk[rem] = 0x80; size_t pl = rem < 56 ? 64 : 128; memset(blk + rem + 1, 0, pl - rem - 1);
+    uint64_t bits = (uint64_t)n * 8; for (int i = 0; i < 8; i++) blk[pl - 1 - i] = (uint8_t)(bits >> (8 * i));
+    for (size_t off = 0; off < full + pl; off += 64) {
+        const uint8_t *q = off < full ? m + off : blk + (off - full); uint32_t w[64];
+        for (int i = 0; i < 16; i++) w[i] = (uint32_t)q[4*i] << 24 | (uint32_t)q[4*i+1] << 16 | (uint32_t)q[4*i+2] << 8 | q[4*i+3];
+        for (int i = 16; i < 64; i++) { uint32_t s0 = csh_rotr(w[i-15],7) ^ csh_rotr(w[i-15],18) ^ (w[i-15] >> 3), s1 = csh_rotr(w[i-2],17) ^ csh_rotr(w[i-2],19) ^ (w[i-2] >> 10); w[i] = w[i-16] + s0 + w[i-7] + s1; }
+        uint32_t a=h[0],b=h[1],cc=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
+        for (int i = 0; i < 64; i++) { uint32_t S1 = csh_rotr(e,6) ^ csh_rotr(e,11) ^ csh_rotr(e,25), ch = (e & f) ^ (~e & g), t1 = hh + S1 + ch + K[i] + w[i], S0 = csh_rotr(a,2) ^ csh_rotr(a,13) ^ csh_rotr(a,22), mj = (a & b) ^ (a & cc) ^ (b & cc), t2 = S0 + mj; hh=g; g=f; f=e; e=d+t1; d=cc; cc=b; b=a; a=t1+t2; }
+        h[0]+=a;h[1]+=b;h[2]+=cc;h[3]+=d;h[4]+=e;h[5]+=f;h[6]+=g;h[7]+=hh; }
+    for (int i = 0; i < 8; i++) { out[4*i] = h[i] >> 24; out[4*i+1] = h[i] >> 16; out[4*i+2] = h[i] >> 8; out[4*i+3] = h[i]; }
+}
+static uint64_t *csh_tab; static uint64_t csh_mask; static uint64_t csh_n;
+static void csh_add(uint64_t k) { uint64_t i = (k * 0x9E3779B97F4A7C15ull) >> 20 & csh_mask; while (csh_tab[i] && csh_tab[i] != k) i = (i + 1) & csh_mask; csh_tab[i] = k; }
+static int csh_has(uint64_t k) { uint64_t i = (k * 0x9E3779B97F4A7C15ull) >> 20 & csh_mask; while (csh_tab[i]) { if (csh_tab[i] == k) return 1; i = (i + 1) & csh_mask; } return 0; }
+static uint32_t csh_be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+static void csh_init(const uint8_t *b, uint64_t len) {
+    if (csh_tab || len < 64 || csh_be32(b) != 0xfade0cc0u) return;
+    uint32_t cnt = csh_be32(b + 8); csh_mask = (1u << 20) - 1; csh_tab = calloc(csh_mask + 1, 8); if (!csh_tab) return;
+    for (uint32_t i = 0; i < cnt && 12 + 8 * i + 8 <= len; i++) { uint32_t off = csh_be32(b + 12 + 8 * i + 4); if (off + 44 > len || csh_be32(b + off) != 0xfade0c02u) continue;
+        uint32_t ho = csh_be32(b + off + 16), ns = csh_be32(b + off + 24), nc = csh_be32(b + off + 28); unsigned hs = b[off + 36], ht = b[off + 37], pg = b[off + 39];
+        fprintf(stderr, "[io-cs] CD slot %u at %x: hashType=%u hashSize=%u pageLog2=%u nCode=%u nSpecial=%u\n", i, off, ht, hs, pg, nc, ns);
+        if (ht != 2 || hs != 32 || pg != 12) continue;
+        for (uint32_t k = 0; k < nc && (uint64_t)ho + 32 * (uint64_t)k + 32 <= len; k++) { uint64_t key; memcpy(&key, b + off + ho + 32 * (uint64_t)k, 8); if (key) { csh_add(key); csh_n++; } } }
+    fprintf(stderr, "[io-cs] oracle ready: %llu SHA-256 page hashes\n", (unsigned long long)csh_n);
+}
+static void csh_check(const uint8_t *b, uint64_t len, uint64_t start) {
+    if (!csh_tab || !csh_n) return; static int nl; unsigned f = 0, n = 0, zero = 0; char mp[80]; unsigned mpl = 0;
+    for (uint64_t o = 0; o + 4096 <= len; o += 4096) { uint8_t h[32]; csh_sha256(b + o, 4096, h); uint64_t key; memcpy(&key, h, 8); int hit = csh_has(key); n++; f += hit; if (mpl < sizeof mp - 1) mp[mpl++] = hit ? '+' : '-'; }
+    (void)zero; mp[mpl] = 0; if (nl++ < 600 && f) fprintf(stderr, "[io-cs] start=%llx len=%llx found=%u/%u %s\n", (unsigned long long)start, (unsigned long long)len, f, n, mp);
+}
 /* 0.4.791: does the UPL's own page list (word 7 of the ioGMDData payload) differ from the contiguous run [ppn-cnt+1..ppn]? 1 = yes and the list is fully inside RAM (use it) */
 static int upl_list_differs(A64 *c, uint64_t d, unsigned cnt, uint64_t ppn) {
     if (cnt < 2) return 0;
@@ -1474,12 +1511,12 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
             uint64_t e19 = 0; unsigned cnt = 0;
             if (!rt_rd(c, d + 152, &e19)) { uint64_t ppn = e19 >> 32; cnt = (unsigned)(e19 & 0xffffffffu); uint64_t np2 = (len + 0x3fff) >> 14; uint64_t pa = (cnt ? ppn - (cnt - 1) : ppn) << 14; /* verified by the kernel's own copy-out: the run is [ppn-cnt+1 .. ppn], the data starts at its first page */
                 if (ppn && cnt == np2 && cnt <= 8192 && pa >= 0x800000000ull && pa + len <= 0x900000000ull) { uint8_t *buf = malloc(len); int ldf = upl_list_differs(c, d, cnt, ppn); uint8_t *hp = (buf && cnt <= 64 && !ldf) ? ptr(c, pa, len) : NULL; /* cnt > 64: see the page-list path below */
-                    if (hp) { ds_rw(c, base + start, buf, len, 0); memcpy(hp, buf, len); jit_store_chk(c, hp, len); ok = 1; if (c->io_fail < 4 || c->io_calls < 40) fprintf(stderr, "[io-upl3] d=%llx pa=%llx cnt=%u len=%llx first8=%016llx\n", (unsigned long long)d, (unsigned long long)pa, cnt, (unsigned long long)len, (unsigned long long)(*(uint64_t *)buf)); }
+                    if (hp) { ds_rw(c, base + start, buf, len, 0); csh_check(buf, len, start); memcpy(hp, buf, len); jit_store_chk(c, hp, len); ok = 1; if (c->io_fail < 4 || c->io_calls < 40) fprintf(stderr, "[io-upl3] d=%llx pa=%llx cnt=%u len=%llx first8=%016llx\n", (unsigned long long)d, (unsigned long long)pa, cnt, (unsigned long long)len, (unsigned long long)(*(uint64_t *)buf)); }
                     if ((cnt > 64 || ldf) && !ok && buf) { /* 0.4.788: a big UPL is scattered: the real upl_page_info list (8 bytes each, ppnum in the low 32 bits, one per 16 KiB page) is
                            pointed at by word 7 of the ioGMDData payload (OSData at d+144, data pointer at +24); its last entry equals the ppn held at d+152 */
                         uint64_t od2 = 0, pl = 0, plist = 0, lastw = 0; int good = !rt_rd(c, d + 144, &od2) && !rt_rd(c, od2 + 24, &pl) && !rt_rd(c, pl + 56, &plist) && (plist >> 36) == 0xffffffeull
                             && !rt_rd(c, plist + 8 * (uint64_t)(cnt - 1), &lastw);
-                        if (good) { ds_rw(c, base + start, buf, len, 0); unsigned k2;
+                        if (good) { ds_rw(c, base + start, buf, len, 0); if (len > (1u << 20)) csh_init(buf, len); else csh_check(buf, len, start); unsigned k2;
                             for (k2 = 0; k2 < cnt; k2++) { uint64_t ew = 0; if (rt_rd(c, plist + 8 * (uint64_t)k2, &ew)) break; uint64_t ppa = (uint64_t)(uint32_t)ew << 14; uint64_t n2 = len - (uint64_t)k2 * 0x4000; if (n2 > 0x4000) n2 = 0x4000;
                                 uint8_t *pp2 = (ppa >= 0x800000000ull && ppa + 0x4000 <= 0x900000000ull) ? ptr(c, ppa, n2) : NULL; if (!pp2) break; memcpy(pp2, buf + (uint64_t)k2 * 0x4000, n2); jit_store_chk(c, pp2, n2); }
                             if (k2 == cnt) ok = 1;
