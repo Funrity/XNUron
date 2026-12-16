@@ -1463,8 +1463,15 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
         {   /* 0.4.781 MODELLED: the destination of a UPL-backed IOGeneralMemoryDescriptor is the physical run described at d+152 = { ppnum (16 KiB units) << 32 | page count }; the ioGMDData page list is stale/shared. */
             uint64_t e19 = 0; unsigned cnt = 0;
             if (!rt_rd(c, d + 152, &e19)) { uint64_t ppn = e19 >> 32; cnt = (unsigned)(e19 & 0xffffffffu); uint64_t np2 = (len + 0x3fff) >> 14; uint64_t pa = (cnt ? ppn - (cnt - 1) : ppn) << 14; /* verified by the kernel's own copy-out: the run is [ppn-cnt+1 .. ppn], the data starts at its first page */
-                if (ppn && cnt == np2 && cnt <= 8192 && pa >= 0x800000000ull && pa + len <= 0x900000000ull) { uint8_t *buf = malloc(len); uint8_t *hp = buf ? ptr(c, pa, len) : NULL;
+                if (ppn && cnt == np2 && cnt <= 64 && pa >= 0x800000000ull && pa + len <= 0x900000000ull) { uint8_t *buf = malloc(len); uint8_t *hp = buf ? ptr(c, pa, len) : NULL;
                     if (hp) { ds_rw(c, base + start, buf, len, 0); memcpy(hp, buf, len); jit_store_chk(c, hp, len); ok = 1; if (c->io_fail < 4 || c->io_calls < 40) fprintf(stderr, "[io-upl3] d=%llx pa=%llx cnt=%u len=%llx first8=%016llx\n", (unsigned long long)d, (unsigned long long)pa, cnt, (unsigned long long)len, (unsigned long long)(*(uint64_t *)buf)); }
+                    if (cnt > 64) { /* 0.4.786 diag: big UPL (not one contiguous run?): dump the ioGMDData payload and what it points at */
+                        uint64_t od2 = 0, pl = 0, w[16]; rt_rd(c, d + 144, &od2); rt_rd(c, od2 + 24, &pl);
+                        for (int k = 0; k < 16; k++) { w[k] = 0; rt_rd(c, pl + 8 * k, &w[k]); }
+                        fprintf(stderr, "[io-big] d=%llx od=%llx pl=%llx:", (unsigned long long)d, (unsigned long long)od2, (unsigned long long)pl);
+                        for (int k = 0; k < 16; k++) fprintf(stderr, " %llx", (unsigned long long)w[k]); fprintf(stderr, "\n");
+                        int nd = 0; for (int k = 0; k < 16 && nd < 4; k++) if ((w[k] >> 36) == 0xffffffeull) { uint64_t u[40]; for (int z = 0; z < 40; z++) { u[z] = 0; rt_rd(c, w[k] + 8 * z, &u[z]); }
+                            fprintf(stderr, "[io-big] +%d -> %llx:", k * 8, (unsigned long long)w[k]); for (int z = 0; z < 40; z++) fprintf(stderr, " %llx", (unsigned long long)u[z]); fprintf(stderr, "\n"); nd++; } }
                     if (cnt > 1) { uint64_t q[72]; for (int k = 0; k < 72; k++) { q[k] = 0; rt_rd(c, d + 8 * k, &q[k]); } fprintf(stderr, "[io-up3d] d=%llx:", (unsigned long long)d); for (int k = 0; k < 72; k++) fprintf(stderr, " %llx", (unsigned long long)q[k]); fprintf(stderr, "\n"); for (int k = 0; k < 72; k++) if ((q[k] >> 36) == 0xffffffeull && k > 0 && k != 18) { uint64_t qq[16]; for (int z = 0; z < 16; z++) { qq[z] = 0; rt_rd(c, q[k] + 8 * z, &qq[z]); } fprintf(stderr, "[io-up3d] +%d -> %llx:", k * 8, (unsigned long long)q[k]); for (int z = 0; z < 16; z++) fprintf(stderr, " %llx", (unsigned long long)qq[z]); fprintf(stderr, "\n"); } }
                     free(buf); } } }
         if (!ok) {
