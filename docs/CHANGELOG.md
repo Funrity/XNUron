@@ -2,7 +2,7 @@
 
 ## 0.4.784
 - io HLE (UPL-backed IOGMD): `d+152` holds the LAST page's ppn, so the run is [ppn-cnt+1 .. ppn] (0.4.783). This delivered the compressed code-signature chunk of launchd: `cs_validate_csblob` now passes, init execs and reaches EL0 for the first time (namespace 9 was OS_REASON_EXEC/BAD_MACHO, not code signing).
-- launchd then opens the dyld shared cache and stalls on a 0x958000-byte (598 pages) pagein: the run limit was 64 pages, raised to 8192 pages and the read-length cap from 1 MiB to 16 MiB (0.4.785).
+- launchd then opens the dyld shared cache and stalls on a 0x958000-byte (598 pages) pagein: the run limit was 64 pages, raised to 8192 pages and the read-length cap from 1 MiB to 16 MiB (0.4.785). A 598-page UPL is scattered (a contiguous write corrupted memory): its real upl_page_info list is at word 7 of the ioGMDData payload, now written page by page (0.4.788).
 
 ## IPSW boot attempt (0.2.2, experimental)
 
