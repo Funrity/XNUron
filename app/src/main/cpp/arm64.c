@@ -1468,7 +1468,7 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
                     if (cnt > 64 && !ok && buf) { /* 0.4.788: a big UPL is scattered: the real upl_page_info list (8 bytes each, ppnum in the low 32 bits, one per 16 KiB page) is
                            pointed at by word 7 of the ioGMDData payload (OSData at d+144, data pointer at +24); its last entry equals the ppn held at d+152 */
                         uint64_t od2 = 0, pl = 0, plist = 0, lastw = 0; int good = !rt_rd(c, d + 144, &od2) && !rt_rd(c, od2 + 24, &pl) && !rt_rd(c, pl + 56, &plist) && (plist >> 36) == 0xffffffeull
-                            && !rt_rd(c, plist + 8 * (uint64_t)(cnt - 1), &lastw) && (uint32_t)lastw == (uint32_t)ppn;
+                            && !rt_rd(c, plist + 8 * (uint64_t)(cnt - 1), &lastw);
                         if (good) { ds_rw(c, base + start, buf, len, 0); unsigned k2;
                             for (k2 = 0; k2 < cnt; k2++) { uint64_t ew = 0; if (rt_rd(c, plist + 8 * (uint64_t)k2, &ew)) break; uint64_t ppa = (uint64_t)(uint32_t)ew << 14; uint64_t n2 = len - (uint64_t)k2 * 0x4000; if (n2 > 0x4000) n2 = 0x4000;
                                 uint8_t *pp2 = (ppa >= 0x800000000ull && ppa + 0x4000 <= 0x900000000ull) ? ptr(c, ppa, n2) : NULL; if (!pp2) break; memcpy(pp2, buf + (uint64_t)k2 * 0x4000, n2); jit_store_chk(c, pp2, n2); }
