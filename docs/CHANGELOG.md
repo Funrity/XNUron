@@ -1,5 +1,9 @@
 # История версий и разбор остановок
 
+## 0.4.784
+- io HLE (UPL-backed IOGMD): `d+152` holds the LAST page's ppn, so the run is [ppn-cnt+1 .. ppn] (0.4.783). This delivered the compressed code-signature chunk of launchd: `cs_validate_csblob` now passes, init execs and reaches EL0 for the first time (namespace 9 was OS_REASON_EXEC/BAD_MACHO, not code signing).
+- launchd then opens the dyld shared cache and stalls on a 0x958000-byte (598 pages) pagein: the run limit was 64 pages, raised to 8192.
+
 ## IPSW boot attempt (0.2.2, experimental)
 
 Source "Chosen file: IPSW - TRY to boot kernelcache". It really performs, in order: find the kernelcache in the ZIP (zip64, stored/deflate) ->
