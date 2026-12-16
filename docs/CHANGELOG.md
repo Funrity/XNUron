@@ -1,5 +1,11 @@
 # История версий и разбор остановок
 
+## 0.4.792
+- Full rootfs boot: launchd (init) now survives. Chain fixed over 0.4.783..0.4.791: UPL runs are [ppn-cnt+1..ppn]; a big (598-page) UPL is scattered and delivered page by page through its own upl_page_info list (word 7 of the ioGMDData payload); read-length cap 16 MiB. The dyld shared-cache signature (0x958000 bytes) is accepted by F_ADDFILESIGS_RETURN.
+- `XN_*` diag: `[io-cs]` oracle hashes every delivered 4 KiB page (SHA-256) against the cache's code-slot table: all pages match.
+- `cs_enforcement_disable=1` still panics AMFI (AppleMobileFileIntegrity.cpp:2981), do not use.
+- Result in CI (XN_NOUSB=1, 4000 M steps): 533 EL0 syscalls, no panic.
+
 ## 0.4.784
 - io HLE (UPL-backed IOGMD): `d+152` holds the LAST page's ppn, so the run is [ppn-cnt+1 .. ppn] (0.4.783). This delivered the compressed code-signature chunk of launchd: `cs_validate_csblob` now passes, init execs and reaches EL0 for the first time (namespace 9 was OS_REASON_EXEC/BAD_MACHO, not code signing).
 - launchd then opens the dyld shared cache and stalls on a 0x958000-byte (598 pages) pagein: the run limit was 64 pages, raised to 8192 pages and the read-length cap from 1 MiB to 16 MiB (0.4.785). A 598-page UPL is scattered (a contiguous write corrupted memory): its real upl_page_info list is at word 7 of the ioGMDData payload, now written page by page (0.4.788).
