@@ -1,5 +1,8 @@
 # История версий и разбор остановок
 
+## 0.4.794
+- Fix: on the second start of the same firmware the screen stayed empty. EmuView.clear() dropped a bitmap of the 3-bitmap pool, so after the second frame the frame worker waited forever for a free bitmap. clear() now returns it, and the worker allocates a new bitmap instead of waiting.
+
 ## 0.4.793
 - io HLE: a read into a USER virtual address (fsck_hfs reading /dev/rdisk0s1 into its own buffer) was refused (only kernel VAs were accepted), so launchd's fsck_hfs hung after "Executing fsck_hfs". User VAs of the calling thread are now translated through the live TTBR0.
 - Display: frames are fetched on a worker thread and drawn on vsync; a console scroll between two frames (found by matching pixel-row hashes) is animated over 70 ms instead of jumping. New setting "Boot display": guest text (default) or clean (neutral mark + indeterminate bar, no faked percentage; long-press peeks at the guest picture).

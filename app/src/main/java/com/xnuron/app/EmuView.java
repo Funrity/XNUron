@@ -76,7 +76,7 @@ public class EmuView extends View {
     public void setClean(boolean on) { clean = on; peek = false; invalidate(); }
     public long lastFrame() { return frameNo; }
 
-    public void clear(String message) { hasFrame = false; notice = message; old = null; animDy = 0; invalidate(); }
+    public void clear(String message) { hasFrame = false; notice = message; if (old != null) { free.offer(old); old = null; } animDy = 0; invalidate(); }   // 0.4.794: give the old bitmap back (dropping it starved the pump on the second start)
 
     /** Starts the worker that fetches frames of the machine h. */
     public void startPump(long h) {
@@ -96,7 +96,7 @@ public class EmuView extends View {
                 int dy = hPrev == null ? 0 : scrollDy(hPrev, uPrev, hNew, uNew, hgt);
                 Bitmap b;
                 try { b = free.poll(100, TimeUnit.MILLISECONDS); } catch (InterruptedException e) { break; }
-                if (b == null) continue;
+                if (b == null) b = Bitmap.createBitmap(w, hgt, Bitmap.Config.ARGB_8888);   // 0.4.794: never wait for a bitmap that was lost
                 b.setPixels(px, 0, w, 0, 0, w, hgt);
                 final Bitmap fb = b; final int fdy = dy;
                 post(() -> present(fb, fdy));
