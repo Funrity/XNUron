@@ -1,5 +1,8 @@
 # История версий и разбор остановок
 
+## 0.4.796
+- io HLE: the destination of fsck_hfs's raw read of /dev/rdisk0s1 is a kIOMemoryTypeUIO descriptor: `_ranges` is the caller's `uio_t` (iovec pointer at +0, count at +8, then {user VA, length}), not an address-range array. It is now followed, and the user VA is written through the live TTBR0.
+
 ## 0.4.795
 - Display: the scroll animation now chains (a frame that arrives while the previous scroll is still moving continues from the current position instead of jumping), detects scrolls up to 90% of the screen height and lengthens with the distance (55..120 ms).
 - New "Boot display" choice "Live text": the kernel log text (the same text as the Kernel tab) is drawn by the app itself with smooth gliding, so it is in step with the Kernel tab. The guest picture lags behind the log because the guest kernel draws its console late; long-press shows the guest picture.

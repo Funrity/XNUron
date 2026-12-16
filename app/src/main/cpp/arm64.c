@@ -1495,7 +1495,9 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
     int ok = !rt_rd(c, med + 168, &size) && !rt_rd(c, med + 160, &base) && !rt_rd(c, d + 80, &len) && !rt_rd(c, d + 96, &rarr) && !rt_rd(c, d + 104, &rcnt);
     if (ok && (len == 0 || len > (16u << 20) || rcnt == 0 || rcnt > 16 || start + len < start || start + len > size)) ok = 0;
     if (ok) { uint64_t done = 0, off = base + start;
-        for (uint64_t r = 0; r < rcnt && done < len && ok; r++) { uint64_t ra = 0, rl = 0; if (rt_rd(c, rarr + 16 * r, &ra) || rt_rd(c, rarr + 16 * r + 8, &rl)) { ok = 0; break; }
+        uint64_t iov = rarr, niov = rcnt, p0 = 0;   /* 0.4.796: a kIOMemoryTypeUIO descriptor (raw device read by fsck_hfs): _ranges points at the caller's uio_t; its iovec array pointer is the first word (inside the uio), the iovec count the second */
+        if (!rt_rd(c, rarr, &p0) && (p0 >> 48) == 0xffffull && p0 > rarr && p0 < rarr + 0x100 && !rt_rd(c, rarr + 8, &niov) && niov >= 1 && niov <= 16) iov = p0; else niov = rcnt;
+        for (uint64_t r = 0; r < niov && done < len && ok; r++) { uint64_t ra = 0, rl = 0; if (rt_rd(c, iov + 16 * r, &ra) || rt_rd(c, iov + 16 * r + 8, &rl)) { ok = 0; break; }
             if (rl > len - done) rl = len - done;
             if ((ra >> 48) != 0xffffull && (ra >> 48) != 0) { ok = 0; break; }   /* kernel virtual, or (0.4.793) a user VA of the calling thread (fsck_hfs reads /dev/rdisk0s1 into its own buffer; the caller's TTBR0 is live) */
             uint8_t *tmp = malloc(rl ? rl : 1); if (!tmp) { ok = 0; break; }
