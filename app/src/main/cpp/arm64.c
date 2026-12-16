@@ -1474,12 +1474,12 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
                                 uint8_t *pp2 = (ppa >= 0x800000000ull && ppa + 0x4000 <= 0x900000000ull) ? ptr(c, ppa, n2) : NULL; if (!pp2) break; memcpy(pp2, buf + (uint64_t)k2 * 0x4000, n2); jit_store_chk(c, pp2, n2); }
                             if (k2 == cnt) ok = 1;
                             fprintf(stderr, "[io-upl4] d=%llx plist=%llx cnt=%u len=%llx ok=%d first8=%016llx\n", (unsigned long long)d, (unsigned long long)plist, cnt, (unsigned long long)len, ok, (unsigned long long)(*(uint64_t *)buf)); }
-                        else { /* 0.4.789 diag: list as runs of consecutive ppns, 1100 entries, and where ppn shows up */
+                        if (!good) { /* 0.4.789 diag: list as runs of consecutive ppns, 1100 entries, and where ppn shows up */
                             uint64_t pv = 0, rs = 0; unsigned rl2 = 0, hit = 0xffffffffu; fprintf(stderr, "[io-runs] plist=%llx:", (unsigned long long)plist);
                             for (unsigned k3 = 0; k3 < 1100; k3++) { uint64_t ew = 0; if (rt_rd(c, plist + 8 * (uint64_t)k3, &ew)) break; uint32_t pn = (uint32_t)ew; if (pn == (uint32_t)ppn && hit == 0xffffffffu) hit = k3;
                                 if (rl2 && pn == pv + 1) { pv = pn; rl2++; } else { if (rl2) fprintf(stderr, " %llx+%u", (unsigned long long)rs, rl2); rs = pn; pv = pn; rl2 = 1; } }
                             fprintf(stderr, " %llx+%u hit=%u\n", (unsigned long long)rs, rl2, hit); }
-                        else fprintf(stderr, "[io-upl4] bad list d=%llx plist=%llx last=%llx ppn=%llx\n", (unsigned long long)d, (unsigned long long)plist, (unsigned long long)lastw, (unsigned long long)ppn); }
+                        if (!good) fprintf(stderr, "[io-upl4] bad list d=%llx plist=%llx last=%llx ppn=%llx\n", (unsigned long long)d, (unsigned long long)plist, (unsigned long long)lastw, (unsigned long long)ppn); }
                     if (cnt > 1) { uint64_t q[72]; for (int k = 0; k < 72; k++) { q[k] = 0; rt_rd(c, d + 8 * k, &q[k]); } fprintf(stderr, "[io-up3d] d=%llx:", (unsigned long long)d); for (int k = 0; k < 72; k++) fprintf(stderr, " %llx", (unsigned long long)q[k]); fprintf(stderr, "\n"); for (int k = 0; k < 72; k++) if ((q[k] >> 36) == 0xffffffeull && k > 0 && k != 18) { uint64_t qq[16]; for (int z = 0; z < 16; z++) { qq[z] = 0; rt_rd(c, q[k] + 8 * z, &qq[z]); } fprintf(stderr, "[io-up3d] +%d -> %llx:", k * 8, (unsigned long long)q[k]); for (int z = 0; z < 16; z++) fprintf(stderr, " %llx", (unsigned long long)qq[z]); fprintf(stderr, "\n"); } }
                     free(buf); } } }
         if (!ok) {
