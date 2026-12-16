@@ -1,5 +1,9 @@
 # История версий и разбор остановок
 
+## 0.4.793
+- io HLE: a read into a USER virtual address (fsck_hfs reading /dev/rdisk0s1 into its own buffer) was refused (only kernel VAs were accepted), so launchd's fsck_hfs hung after "Executing fsck_hfs". User VAs of the calling thread are now translated through the live TTBR0.
+- Display: frames are fetched on a worker thread and drawn on vsync; a console scroll between two frames (found by matching pixel-row hashes) is animated over 70 ms instead of jumping. New setting "Boot display": guest text (default) or clean (neutral mark + indeterminate bar, no faked percentage; long-press peeks at the guest picture).
+
 ## 0.4.792
 - Full rootfs boot: launchd (init) now survives. Chain fixed over 0.4.783..0.4.791: UPL runs are [ppn-cnt+1..ppn]; a big (598-page) UPL is scattered and delivered page by page through its own upl_page_info list (word 7 of the ioGMDData payload); read-length cap 16 MiB. The dyld shared-cache signature (0x958000 bytes) is accepted by F_ADDFILESIGS_RETURN.
 - `XN_*` diag: `[io-cs]` oracle hashes every delivered 4 KiB page (SHA-256) against the cache's code-slot table: all pages match.

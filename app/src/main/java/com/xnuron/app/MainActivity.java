@@ -484,6 +484,8 @@ public class MainActivity extends Activity {
                 handle = fh;
                 fileSub.setText(fname);
                 setRunning(true);
+                emu.setClean(Ui.cleanBoot(this) == 1);
+                emu.startPump(fh);
                 emuThread = new Thread(() -> {
                     while (true) {
                         int st = Native.run(fh, 200_000);
@@ -508,9 +510,9 @@ public class MainActivity extends Activity {
     };
 
     private void pollOnce(long h) {
-        long f = Native.frame(h, emu.pixels());
+        long f = emu.lastFrame();   // 0.4.793: frames come from the EmuView worker thread
         if (f >= 0 && f != lastFrame) {
-            lastFrame = f; emu.frameReady();
+            lastFrame = f;
             if (f > 0 && !autoSwitchedToDisplay) { autoSwitchedToDisplay = true; }   // the guest started drawing (0 = the still-black boot framebuffer of an IPSW attempt)
         }
         // drain everything that is available: one native read returns at most 256 KiB, and after a stop the whole report arrives at once
@@ -539,6 +541,7 @@ public class MainActivity extends Activity {
 
     private void finishRun(long h, int st) {
         try { if (emuThread != null) emuThread.join(2000); } catch (InterruptedException ignored) { }
+        emu.stopPump();
         pollOnce(h);
         if (kernelText.length() == 0 && lastFrame < 0) { selectTab(TAB_EMU); showLogs(true); }     // nothing from the kernel: show why in the normal log
         status.setText(stateName(st) + (st == Native.POWEROFF ? " (exit code " + Native.exitCode(h) + ")" : "")
@@ -577,6 +580,7 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy() {
         super.onDestroy();
         ui.removeCallbacks(poll);
+        emu.stopPump();
         long h = handle;
         if (h != 0) {
             Native.stop(h);
@@ -619,6 +623,16 @@ public class MainActivity extends Activity {
         resNote.setText("Size of the framebuffer handed to the guest in boot_args (MODELLED; a real iPhone XS panel is 1125\u00d72436). Applies to the next Start. Bigger = sharper but slower.");
         resNote.setPadding(t.dp(4), t.dp(8), t.dp(4), 0);
         box.addView(resNote);
+
+        box.addView(label("Boot display"));
+        box.addView(choices(new String[] { "Guest text", "Clean (logo + bar)" }, Ui.cleanBoot(this), i -> {
+            Ui.save(this, "clean", i);
+            dlg.dismiss();
+        }));
+        TextView cleanNote = t.text(this, 12f, t.onSurfaceVariant, false);
+        cleanNote.setText("Clean hides the kernel's console text behind a neutral mark and an indeterminate bar (the real boot percentage is unknown, none is faked). The full log stays on the Kernel tab; long-press the screen to peek at the guest picture. Applies to the next Start.");
+        cleanNote.setPadding(t.dp(4), t.dp(8), t.dp(4), 0);
+        box.addView(cleanNote);
 
         box.addView(label("Execution engine"));
         box.addView(choices(new String[] { "Native code", "Block engine", "Interpreter" }, Ui.engine(this), i -> {
