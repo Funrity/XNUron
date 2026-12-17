@@ -3439,3 +3439,4 @@ Same-job A/B 0.4.752 (нативный движок без HLE против с H
 ## 0.4.802 / 0.4.803
 - 0.4.802: diag `[el0] PROC syscalls` (exit/fork/wait4/execve/posix_spawn ring). Showed the raw-device readers (fsck) calling exit(8).
 - 0.4.803: MODELLED: the process that reads the raw device through the io HLE (fsck_hfs on the APFS container presented as disk0s1) exits with 0 instead of 8, so launchd's `fsck-safe` boot task no longer fails. Log line `[fsck] MODELLED`. Disable with `XN_NOFSCKOK`.
+- 0.4.804: the wrapper process that propagates the status (next exit(8) after the reader) is modelled too.
