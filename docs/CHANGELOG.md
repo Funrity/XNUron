@@ -1,5 +1,8 @@
 # История версий и разбор остановок
 
+## 0.4.800
+- io HLE: a read the HLE refuses (fsck_hfs reads 0x8000 bytes at 0x125b08000, 0x1000 past the end of the 0x125b0f000-byte container) returned without calling the completion; IOStorage::read returns void, so the caller waited forever (system idle after the last disk read, 3 G steps). The completion is now called with kIOReturnBadArgument (beyond the media) or kIOReturnError, which is what IOMedia::read does for a bad request.
+
 ## 0.4.799
 - launchd now runs fsck_hfs to the end (0.4.798 page-in fix) but "Boot task failed: fsck-safe" shut the system down: launchd checks /dev/rdisk0s1, which in the IPSW DMG is the 200 MB EFI/FAT partition (the APFS container is GPT entry 2 = disk0s2). On a real iPhone the APFS container IS disk0s1. MODELLED: the GPT the kernel reads is presented with entry 1 removed (APFS moves to slot 1, entries CRC + header CRC recomputed, nothing else changes), boot-args now `rd=disk0s1s1`. `XN_NOGPTSWAP=1` restores the old layout (`rd=disk0s2s1`).
 

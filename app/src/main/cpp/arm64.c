@@ -1589,7 +1589,15 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
         fprintf(stderr, "[io-hle] range0 ra=%llx rl=%llx xlate=%d pa=%llx pages_ok=%d wr=%d\n", (unsigned long long)ra, (unsigned long long)rl, xr, (unsigned long long)pa, hle_pages_ok(c, ra, rl ? rl : 1, 1), wr); }
     if (!ok && c->io_fail < 4) fprintf(stderr, "[io-hle] fail med=%llx start=%llx d=%llx size=%llx base=%llx len=%llx rarr=%llx rcnt=%llx comp=%llx\n", (unsigned long long)med, (unsigned long long)start, (unsigned long long)d, (unsigned long long)size, (unsigned long long)base, (unsigned long long)len, (unsigned long long)rarr, (unsigned long long)rcnt, (unsigned long long)comp);
     if (!ok && c->io_fail < 4) { uint64_t q[72]; for (int k = 0; k < 72; k++) { q[k] = 0; rt_rd(c, d + 8 * k, &q[k]); } fprintf(stderr, "[io-desc] d=%llx:", (unsigned long long)d); for (int k = 0; k < 72; k++) fprintf(stderr, " %llx", (unsigned long long)q[k]); fprintf(stderr, "\n"); uint64_t v = 0; for (int k = 0; k < 72; k++) if ((q[k] >> 36) == 0xffffffeull && k > 0) { uint64_t qq[24]; for (int z = 0; z < 24; z++) qq[z] = 0, rt_rd(c, q[k] + 8 * z, &qq[z]); fprintf(stderr, "[io-desc] +%d -> %llx:", k * 8, (unsigned long long)q[k]); for (int z = 0; z < 24; z++) fprintf(stderr, " %llx", (unsigned long long)qq[z]); fprintf(stderr, "\n"); } (void)v; }
-    if (!ok) { c->io_fail++; c->x[0] = 0xe00002bcull; c->pc = lr; c->steps++; return 1; }
+    if (!ok) { c->io_fail++;
+        /* 0.4.800: IOStorage::read returns void, the completion is the only answer: returning without calling it left the caller (fsck_hfs reading past the end of the container) waiting forever.
+           Complete with an error (kIOReturnBadArgument for a request beyond the media, kIOReturnError otherwise), exactly what IOMedia::read does for a bad request. */
+        uint64_t tgt = 0, act = 0, par = 0; uint64_t st = (size && start + len > size) ? 0xe00002c2ull : 0xe00002bcull;
+        if (comp && !rt_rd(c, comp, &tgt) && !rt_rd(c, comp + 8, &act) && !rt_rd(c, comp + 16, &par) && (act >> 32) == 0xfffffff0ull && c->io_n < 8) {
+            if (c->io_fail <= 8) fprintf(stderr, "[io-hle] completing with error %llx (start=%llx len=%llx size=%llx)\n", (unsigned long long)st, (unsigned long long)start, (unsigned long long)len, (unsigned long long)size);
+            c->io_sp[c->io_n] = c->sp; c->io_lr[c->io_n++] = lr;
+            c->x[0] = tgt; c->x[1] = par; c->x[2] = st; c->x[3] = 0; c->x[30] = pc; c->pc = act; c->steps++; return 1; }
+        c->x[0] = 0xe00002bcull; c->pc = lr; c->steps++; return 1; }
     if (wr) c->io_wr += len; else c->io_rd += len;
     if (c->io_calls <= 2000) fprintf(stderr, "[io-trace] %s media=%llx base=%llx start=%llx len=%llx st=%llu first8=%016llx\n", wr ? "W" : "R", (unsigned long long)med, (unsigned long long)base, (unsigned long long)start, (unsigned long long)len, (unsigned long long)c->steps, 0ull);
     if (start == 0x4000 && c->io_calls <= 2000) { fprintf(stderr, "[io-bt] lr=%llx", (unsigned long long)c->x[30]); uint64_t fp = c->x[29]; for (int k = 0; k < 14 && fp; k++) { uint64_t nf = 0, rl = 0; if (rt_rd(c, fp, &nf) || rt_rd(c, fp + 8, &rl)) break; fprintf(stderr, " %llx", (unsigned long long)(rl & 0xfffffffffull)); if (nf <= fp) break; fp = nf; } fprintf(stderr, "\n"); }
