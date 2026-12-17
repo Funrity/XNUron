@@ -1,5 +1,9 @@
 # История версий и разбор остановок
 
+## 0.4.798
+- io HLE (0.4.797): a write into a non-resident user page faulted INSIDE the HLE and panicked the kernel ("Synchronous exception taken while SP1 selected"); the check now refuses instead.
+- io HLE (0.4.798): the fsck_hfs buffer (kIOMemoryTypeUIO, user VA 0x105800000) is an untouched demand-zero page. The hook now raises the data abort the real access would have raised, at its own entry pc, so the kernel's handler calls vm_fault and the hook runs again with the page resident (at most 3 tries per address).
+
 ## 0.4.796
 - io HLE: the destination of fsck_hfs's raw read of /dev/rdisk0s1 is a kIOMemoryTypeUIO descriptor: `_ranges` is the caller's `uio_t` (iovec pointer at +0, count at +8, then {user VA, length}), not an address-range array. It is now followed, and the user VA is written through the live TTBR0.
 

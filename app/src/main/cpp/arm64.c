@@ -1500,7 +1500,12 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
         for (uint64_t r = 0; r < niov && done < len && ok; r++) { uint64_t ra = 0, rl = 0; if (rt_rd(c, iov + 16 * r, &ra) || rt_rd(c, iov + 16 * r + 8, &rl)) { ok = 0; break; }
             if (rl > len - done) rl = len - done;
             if ((ra >> 48) != 0xffffull && (ra >> 48) != 0) { ok = 0; break; }   /* kernel virtual, or (0.4.793) a user VA of the calling thread (fsck_hfs reads /dev/rdisk0s1 into its own buffer; the caller's TTBR0 is live) */
-            if ((ra >> 48) == 0 && !wr) { int pk = hle_pages_ok(c, ra, rl ? rl : 1, 1); static int nu; if (nu++ < 12) fprintf(stderr, "[io-uio] user ra=%llx rl=%llx resident+writable=%d iov=%llx niov=%llu\n", (unsigned long long)ra, (unsigned long long)rl, pk, (unsigned long long)iov, (unsigned long long)niov); if (!pk) { ok = 0; break; } }   /* 0.4.797: never fault inside the HLE */
+            if ((ra >> 48) == 0 && !wr) { int pk = hle_pages_ok(c, ra, rl ? rl : 1, 1); static int nu; if (nu++ < 12) fprintf(stderr, "[io-uio] user ra=%llx rl=%llx resident+writable=%d iov=%llx niov=%llu\n", (unsigned long long)ra, (unsigned long long)rl, pk, (unsigned long long)iov, (unsigned long long)niov); if (!pk) {   /* 0.4.798: the caller's buffer is not wired (demand-zero page of fsck_hfs): raise the data abort the driver's own access would have raised, at the hook entry, so the kernel faults the page in (vm_fault) and the hook runs again */
+                static uint64_t lastf; static int nf; uint64_t fva = ra, fpa = 0; unsigned fsc = 0x07;
+                for (uint64_t q = ra & ~0xfffull; q < ra + (rl ? rl : 1); q += 0x1000) { uint64_t qq = q < ra ? ra : q; if (!MMU_ON(c)) break; if (xlate(c, qq, &fpa) >= 0) { fva = qq; fsc = 0x07; break; } if ((c->last_ro & 1) && !((qq >> 55) & 1)) { fva = qq; fsc = 0x0F; break; } }
+                if (fva == lastf) nf++; else { lastf = fva; nf = 1; }
+                if (nf <= 3) { fprintf(stderr, "[io-uio] page-in fault va=%llx fsc=%x try=%d\n", (unsigned long long)fva, fsc, nf); c->pc = pc; return abort_data(c, fva, true, fsc); }
+                ok = 0; break; } }   /* 0.4.797: never fault inside the HLE */
             uint8_t *tmp = malloc(rl ? rl : 1); if (!tmp) { ok = 0; break; }
             if (wr) { if (!hle_rdbuf(c, ra, tmp, rl)) ok = 0; else ds_rw(c, off + done, tmp, rl, 1); }
             else { ds_rw(c, off + done, tmp, rl, 0); if (hle_wrbuf(c, ra, tmp, rl)) ok = 0; }
