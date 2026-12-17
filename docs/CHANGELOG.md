@@ -1,5 +1,8 @@
 # История версий и разбор остановок
 
+## 0.4.799
+- launchd now runs fsck_hfs to the end (0.4.798 page-in fix) but "Boot task failed: fsck-safe" shut the system down: launchd checks /dev/rdisk0s1, which in the IPSW DMG is the 200 MB EFI/FAT partition (the APFS container is GPT entry 2 = disk0s2). On a real iPhone the APFS container IS disk0s1. MODELLED: the GPT the kernel reads is presented with entry 1 removed (APFS moves to slot 1, entries CRC + header CRC recomputed, nothing else changes), boot-args now `rd=disk0s1s1`. `XN_NOGPTSWAP=1` restores the old layout (`rd=disk0s2s1`).
+
 ## 0.4.798
 - io HLE (0.4.797): a write into a non-resident user page faulted INSIDE the HLE and panicked the kernel ("Synchronous exception taken while SP1 selected"); the check now refuses instead.
 - io HLE (0.4.798): the fsck_hfs buffer (kIOMemoryTypeUIO, user VA 0x105800000) is an untouched demand-zero page. The hook now raises the data abort the real access would have raised, at its own entry pc, so the kernel's handler calls vm_fault and the hook runs again with the page resident (at most 3 tries per address).

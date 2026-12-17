@@ -1431,11 +1431,43 @@ static DsBlk *ds_find(A64 *c, uint64_t lba, int create) {
     if (!create) return NULL;
     DsBlk *b = calloc(1, sizeof *b); if (!b) return NULL; b->lba = lba; b->next = *hb; *hb = b; c->ds_n++; return b;
 }
-static void ds_rw(A64 *c, uint64_t off, uint8_t *buf, uint64_t len, int wr) {
+static void ds_rw_raw(A64 *c, uint64_t off, uint8_t *buf, uint64_t len, int wr) {
     while (len) { uint64_t lba = off >> 12; unsigned o = (unsigned)(off & 4095), k = 4096 - o; if (k > len) k = (unsigned)len;
         if (wr) { int zero = 1; for (unsigned q = 0; q < k; q++) if (buf[q]) { zero = 0; break; } DsBlk *b = ds_find(c, lba, 0); if (!b && !zero) b = ds_find(c, lba, 1); if (b) memcpy(b->d + o, buf, k); }
         else { DsBlk *b = ds_find(c, lba, 0); if (b) memcpy(buf, b->d + o, k); else if (c->dsk_read && c->dsk_read(c->dsk, off, buf, k) == 0) {} else memset(buf, 0, k); }
         off += k; buf += k; len -= k; }
+}
+/* 0.4.799 MODELLED: the IPSW's rootfs DMG has an EFI partition as GPT entry 1 and the APFS container as entry 2 (disk0s2), but a real iPhone has the APFS container as disk0s1
+   and launchd's "fsck-safe" boot task checks /dev/rdisk0s1 (here: the FAT/EFI partition -> "Boot task failed: fsck-safe"). The GPT the kernel's partition scheme reads is presented with entry 1
+   removed (APFS moves up to slot 1, the entry table CRC and the header CRC are recomputed); nothing else on the disk changes. Off with XN_NOGPTSWAP=1 (then boot-args use rd=disk0s2s1). */
+static uint32_t gpt_crc32(const uint8_t *p, size_t n) { uint32_t c = 0xFFFFFFFFu; for (size_t i = 0; i < n; i++) { c ^= p[i]; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); } return ~c; }
+static uint8_t *g_gpt_hdr, *g_gpt_ent; static uint64_t g_gpt_entoff, g_gpt_entlen; static int g_gpt_st;   /* st 0 untried, 1 ready, 2 not applicable */
+static void gpt_prepare(A64 *c) {
+    uint8_t h[512]; g_gpt_st = 2; ds_rw_raw(c, 512, h, 512, 0);
+    if (memcmp(h, "EFI PART", 8)) return;
+    uint32_t hs = h[12] | h[13] << 8 | h[14] << 16 | (uint32_t)h[15] << 24, ne = h[80] | h[81] << 8 | h[82] << 16 | (uint32_t)h[83] << 24, es = h[84] | h[85] << 8 | h[86] << 16 | (uint32_t)h[87] << 24;
+    uint64_t el = 0; for (int k = 7; k >= 0; k--) el = el << 8 | h[72 + k];
+    if (hs < 92 || hs > 512 || es != 128 || ne == 0 || ne > 256 || el < 2) return;
+    uint8_t *e = malloc((size_t)ne * es); if (!e) return;
+    ds_rw_raw(c, el * 512, e, (uint64_t)ne * es, 0);
+    static const uint8_t z[16] = {0};
+    if (memcmp(e, z, 16) == 0 || memcmp(e + 128, z, 16) == 0 || memcmp(e + 256, z, 16) != 0 || 0) { /* need two used entries, then the rest as it is */ }
+    if (memcmp(e, z, 16) == 0 || memcmp(e + 128, z, 16) == 0) { free(e); return; }
+    memcpy(e, e + 128, 128); memset(e + 128, 0, 128);
+    uint32_t ec = gpt_crc32(e, (size_t)ne * es); h[88] = ec; h[89] = ec >> 8; h[90] = ec >> 16; h[91] = ec >> 24;
+    h[16] = h[17] = h[18] = h[19] = 0; uint32_t hc = gpt_crc32(h, hs); h[16] = hc; h[17] = hc >> 8; h[18] = hc >> 16; h[19] = hc >> 24;
+    g_gpt_hdr = malloc(512); if (!g_gpt_hdr) { free(e); return; } memcpy(g_gpt_hdr, h, 512);
+    g_gpt_ent = e; g_gpt_entoff = el * 512; g_gpt_entlen = (uint64_t)ne * es; g_gpt_st = 1;
+    fprintf(stderr, "[gpt] MODELLED: GPT entry 1 (EFI) hidden, APFS container presented as slot 1 (disk0s1), entries crc %08x header crc %08x\n", ec, hc);
+}
+static void ds_rw(A64 *c, uint64_t off, uint8_t *buf, uint64_t len, int wr) {
+    ds_rw_raw(c, off, buf, len, wr);
+    if (wr || off >= 0x100000 || !c->dsk_bytes || getenv("XN_NOGPTSWAP")) return;
+    if (!g_gpt_st) gpt_prepare(c);
+    if (g_gpt_st != 1) return;
+    uint64_t lo = off, hi = off + len;
+    if (hi > 512 && lo < 1024) { uint64_t a = lo > 512 ? lo : 512, b = hi < 1024 ? hi : 1024; memcpy(buf + (a - off), g_gpt_hdr + (a - 512), b - a); }
+    if (hi > g_gpt_entoff && lo < g_gpt_entoff + g_gpt_entlen) { uint64_t a = lo > g_gpt_entoff ? lo : g_gpt_entoff, b = hi < g_gpt_entoff + g_gpt_entlen ? hi : g_gpt_entoff + g_gpt_entlen; memcpy(buf + (a - off), g_gpt_ent + (a - g_gpt_entoff), b - a); }
 }
 /* returns 1 when the hook consumed the step (pc/regs set) */
 
