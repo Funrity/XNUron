@@ -3,14 +3,12 @@
 #include <string>
 #include <memory>
 #include <vector>
-#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <unistd.h>
 #include <csetjmp>
 #include <csignal>
 #include "arm64.h"
-#include "a64demo.h"
 #include "machine.h"
 #include "macho.h"
 #include "inspect.h"
@@ -18,30 +16,6 @@
 #include "guest_image.h"
 
 #define JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_xnuron_app_Native_##name
-
-static void sink(void *ud, const char *b, size_t n) { static_cast<std::string *>(ud)->append(b, n); }
-
-/* Original v0.1 demo, kept: raw user-mode interpreter run. */
-JNI(jstring, runDemo)(JNIEnv *env, jclass) {
-    std::vector<uint8_t> mem(0x10000, 0);
-    std::unique_ptr<A64> cpup(new A64());   /* 0.4.451: A64 is > 1 MB (diagnostic rings): on the stack it overflowed the JVM/Android thread stack */
-    A64 &cpu = *cpup;
-    a64_init(&cpu, mem.data(), 0, mem.size());
-    std::string out;
-    cpu.out = sink; cpu.ud = &out;
-    a64_demo_load(&cpu);
-
-    auto t0 = std::chrono::steady_clock::now();
-    int rc = a64_run(&cpu, 10000000);
-    auto t1 = std::chrono::steady_clock::now();
-    double us = std::chrono::duration<double, std::micro>(t1 - t0).count();
-
-    char buf[256];
-    snprintf(buf, sizeof buf, "\n--- rc=%d exit=%d steps=%llu time=%.1f us ---\n%s",
-             rc, cpu.exit_code, (unsigned long long)cpu.steps, us, cpu.fault ? cpu.err : "");
-    out += buf;
-    return env->NewStringUTF(out.c_str());
-}
 
 /* mode 0 = test guest, self-test then power off; 1 = test guest, interactive display */
 JNI(jlong, createGuest)(JNIEnv *, jclass, jint mode) {

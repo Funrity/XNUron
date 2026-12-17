@@ -1,26 +1,16 @@
 #include "../app/src/main/cpp/arm64.h"
 #include "../app/src/main/cpp/a64asm.h"
-#include "../app/src/main/cpp/a64demo.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
-static char outbuf[4096]; static size_t outn;
-static void sink(void *ud, const char *b, size_t n) { (void)ud; memcpy(outbuf + outn, b, n); outn += n; outbuf[outn] = 0; }
 static int fails;
 #define CHECK(c, msg) do { if (!(c)) { printf("FAIL: %s\n", msg); fails++; } else printf("ok:   %s\n", msg); } while (0)
 
 int main(void) {
     static uint8_t mem[0x10000]; A64 c;
 
-    /* 1. full demo */
-    a64_init(&c, mem, 0, sizeof mem); c.out = sink; outn = 0; outbuf[0] = 0;
-    a64_demo_load(&c);
-    int rc = a64_run(&c, 1000000);
-    printf("--- demo output ---\n%s--- rc=%d steps=%llu ---\n", outbuf, rc, (unsigned long long)c.steps);
-    CHECK(rc == 0 && c.exit_code == 0, "demo exits cleanly via svc #0x80");
-    CHECK(strstr(outbuf, "sum(1..100) = 5050\n") != NULL, "loop + udiv/msub decimal print = 5050");
-    CHECK(strstr(outbuf, "= 3628800\n") != NULL, "recursive factorial 10! = 3628800");
+    int rc;
 
     /* 2. flags / 32-bit wrap: w0 = 0xFFFFFFFF; w0 += 1 -> 0 ; cmp -> Z */
     static Asm a; memset(&a, 0, sizeof a);

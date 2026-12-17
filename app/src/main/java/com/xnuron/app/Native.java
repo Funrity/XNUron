@@ -9,8 +9,6 @@ public final class Native {
     /** Inspect flag bits: bit0 runnable as user-mode program, bit1 bootable as system image. */
     public static final int FLAG_RUNNABLE_USER = 1, FLAG_BOOTABLE_SYSTEM = 2;
 
-    public static native String runDemo();
-
     /** mode 0: bundled test kernel, self-test then power off; mode 1: stays interactive (display+touch). */
     public static native long createGuest(int mode);
     /** Maps a Mach-O arm64 executable into a user-mode machine; returns 0 and sets errOut[0] on refusal. */

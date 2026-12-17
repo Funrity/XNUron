@@ -1,10 +1,6 @@
 <p align="center"><img src="docs/banner.svg" alt="XNUron" width="100%"></p>
 
 <p align="center">
-  <b>English</b> · <a href="README.ru.md">Русский</a>
-</p>
-
-<p align="center">
   <img alt="Language: C" src="https://img.shields.io/badge/core-C-6750A4?style=for-the-badge&labelColor=EADDFF">
   <img alt="Target: Android" src="https://img.shields.io/badge/shell-Android%20%2F%20Java-7D5260?style=for-the-badge&labelColor=FFD8E4">
   <img alt="Arch: AArch64" src="https://img.shields.io/badge/arch-AArch64%20EL0%2FEL1-4F378B?style=for-the-badge&labelColor=E8DEF8">
@@ -72,7 +68,7 @@ tests/run_all.sh        # prints ALL TEST GROUPS PASSED on success
 | `tests/` | Host tests (`tests/run_all.sh`) |
 | `tools/` | Headless runner (`boot_cli.c`), IPSW helpers, guest build scripts |
 | `guest/` | Small self-made test guest kernel |
-| `docs/` | [`FEASIBILITY.md`](docs/FEASIBILITY.md) (the original honest analysis), [`CHANGELOG.md`](docs/CHANGELOG.md) (full history) |
+| `docs/` | [`CHANGELOG.md`](docs/CHANGELOG.md) (full history) |
 
 ## ✦ Legal
 

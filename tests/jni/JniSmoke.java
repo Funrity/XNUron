@@ -8,8 +8,6 @@ public class JniSmoke {
     static void check(boolean ok, String msg) { System.out.println((ok ? "ok:   " : "FAIL: ") + msg); if (!ok) fails++; }
 
     public static void main(String[] a) throws Exception {
-        check(Native.runDemo().contains("sum(1..100) = 5050"), "runDemo (v0.1 demo) still works");
-
         long h = Native.createGuest(0);
         check(h != 0, "createGuest(self-test)");
         int st;

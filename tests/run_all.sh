@@ -5,8 +5,8 @@ CF="-O2 -Wall -Wextra -Wno-misleading-indentation"
 step() { printf '\n=== %s ===\n' "$1"; }
 run()  { if ! "$@"; then fail=1; echo "!!! FAILED: $*"; fi; }
 
-step "1. core unit tests (v0.1 tests, kept)"
-gcc $CF -o "$T/t_core" "$ROOT/tests/test.c" "$C/arm64.c" -lm "$C/a64demo.c" && run "$T/t_core" | tail -3 | sed 's/^/  /'
+step "1. core unit tests (flags, faults, hooks, redirects)"
+gcc $CF -o "$T/t_core" "$ROOT/tests/test.c" "$C/arm64.c" -lm && run "$T/t_core" | tail -3 | sed 's/^/  /'
 "$T/t_core" >/dev/null || fail=1
 
 step "2. per-instruction tests (13830 cases, expectations from tools/gen_asm_tests.py)"
@@ -72,7 +72,7 @@ if command -v javac >/dev/null 2>&1; then
   step "6. JNI glue from a plain JVM (same C sources as the APK)"
   JH=${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}
   mkdir -p "$T/jni/o"
-  for f in arm64 a64demo machine macho inspect img4 zipinfo attempt lzfse/lzfse_decode lzfse/lzfse_decode_base lzfse/lzfse_fse lzfse/lzvn_decode_base; do mkdir -p "$T/jni/o";  gcc -fPIC -O2 -w -c "$C/$f.c" -I"$C" -o "$T/jni/o/$(basename $f).o"; done
+  for f in arm64 machine macho inspect img4 zipinfo attempt lzfse/lzfse_decode lzfse/lzfse_decode_base lzfse/lzfse_fse lzfse/lzvn_decode_base; do mkdir -p "$T/jni/o";  gcc -fPIC -O2 -w -c "$C/$f.c" -I"$C" -o "$T/jni/o/$(basename $f).o"; done
   g++ -fPIC -O2 -w -I"$JH/include" -I"$JH/include/linux" -c "$C/native-lib.cpp" -o "$T/jni/o/native.o" \
     && g++ -shared -o "$T/jni/liba64.so" "$T/jni/o"/*.o -lpthread -lz \
     && javac -d "$T/jni" "$ROOT/app/src/main/java/com/xnuron/app/Native.java" "$ROOT/tests/jni/JniSmoke.java" 2>/dev/null \
