@@ -1525,6 +1525,8 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
     c->io_calls++;
     uint64_t med = c->x[0], start = c->x[2], d = c->x[3], comp = c->x[5], size = 0, base = 0, len = 0, rarr = 0, rcnt = 0, w = 0, lr = c->x[30];
     int ok = !rt_rd(c, med + 168, &size) && !rt_rd(c, med + 160, &base) && !rt_rd(c, d + 80, &len) && !rt_rd(c, d + 96, &rarr) && !rt_rd(c, d + 104, &rcnt);
+    { uint64_t vp0 = 0;   /* 0.4.800: an IOSubMemoryDescriptor (vtable 0xfffffff0077eb948: _parent at +96, _start at +104) at offset 0 of the real descriptor: the clamped tail read of fsck_hfs (0x7000 of a 0x8000 buffer) */
+      if (ok && !rt_rd(c, d, &vp0) && vp0 == 0xfffffff0077eb948ull && rcnt == 0 && (rarr >> 36) == 0xffffffeull) { uint64_t par = rarr; ok = !rt_rd(c, par + 96, &rarr) && !rt_rd(c, par + 104, &rcnt); d = par; } }
     if (ok && (len == 0 || len > (16u << 20) || rcnt == 0 || rcnt > 16 || start + len < start || start + len > size)) ok = 0;
     if (ok) { uint64_t done = 0, off = base + start;
         uint64_t iov = rarr, niov = rcnt, p0 = 0;   /* 0.4.796: a kIOMemoryTypeUIO descriptor (raw device read by fsck_hfs): _ranges points at the caller's uio_t; its iovec array pointer is the first word (inside the uio), the iovec count the second */

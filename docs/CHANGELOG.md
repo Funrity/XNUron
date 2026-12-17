@@ -1,5 +1,8 @@
 # История версий и разбор остановок
 
+## 0.4.801
+- io HLE: the tail read of fsck_hfs at 0x125b08000 (0x7000 bytes, inside the container) failed because its descriptor is an IOSubMemoryDescriptor (parent at +96, start at +104) of the uio-backed one; a sub-descriptor at offset 0 is now resolved to its parent's ranges (length stays the sub's).
+
 ## 0.4.800
 - io HLE: a read the HLE refuses (fsck_hfs reads 0x8000 bytes at 0x125b08000, 0x1000 past the end of the 0x125b0f000-byte container) returned without calling the completion; IOStorage::read returns void, so the caller waited forever (system idle after the last disk read, 3 G steps). The completion is now called with kIOReturnBadArgument (beyond the media) or kIOReturnError, which is what IOMedia::read does for a bad request.
 
