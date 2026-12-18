@@ -1799,13 +1799,9 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
 }
 __attribute__((noinline)) static void step_hooks_b(A64 *c, uint64_t pc, uint32_t i) {
     if (c->pp2_pc && pc == c->pp2_pc && !c->pp2_hit && c->x[c->pp2_reg & 31] == c->pp2_val) { c->pp2_hit = 1; memcpy(c->pp2_x, c->x, sizeof c->x); c->pp2_sp = c->sp; }
-    if (c->pp_pc && pc == c->pp_pc && !c->pp_hit && c->x[c->pp_reg & 31] == c->pp_val) { c->pp_hit = 1; memcpy(c->pp_x, c->x, sizeof c->x); c->pp_sp = c->sp; }
-    if (c->tr_pc) { if (!c->tr_on && pc == c->tr_pc) c->tr_on = 1; if (c->tr_on && c->tr_n < 400) c->tr_pcs[c->tr_n++] = pc; }
     if (c->cr_on && (i & 0xfc000000u) == 0x94000000u && (c->daif & 3) == 0 && c->el == 1) { int64_t dd = (int64_t)(i & 0x3ffffffu); if (dd & 0x2000000) dd -= 0x4000000; unsigned q = c->cr_n++ % 64; c->cr_pc[q] = pc; c->cr_tg[q] = pc + (uint64_t)(dd * 4); }
     if (c->snap_pc && pc == c->snap_pc && !c->snap_n) { c->snap_n = 1; c->snap_fp = c->x[29]; c->snap_lr = c->x[30]; c->snap_sp = c->sp; c->snap_x0 = c->x[0]; c->snap_step = c->steps; }   /* 0.4.212 diagnostic: first entry into the panic function */
     if (c->hist_pc && pc == c->hist_pc) { unsigned q = 0; while (q < c->hist_n && !(c->hist_lr[q] == c->x[30] && c->hist_x1[q] == c->x[1])) q++; if (q < c->hist_n) c->hist_cnt[q]++; else if (c->hist_n < 24) { c->hist_lr[q] = c->x[30]; c->hist_x1[q] = c->x[1]; c->hist_cnt[q] = 1; c->hist_n++; } else c->hist_other++; }
-    if (c->ctr_pc && pc == c->ctr_pc && c->ctr_mode == 1) { static const int rr[8] = {0, 8, 9, 10, 24, 25, 26, 27}; unsigned slot = c->ctr_total % 40; for (int q = 0; q < 8; q++) c->ctr[slot][q] = c->x[rr[q]]; c->ctr_total++; }
-    else if (c->ctr_pc && pc == c->ctr_pc && c->ctr_n < 40 && c->x[2] != 0) { for (int q = 0; q < 7; q++) c->ctr[c->ctr_n][q] = c->x[q]; c->ctr[c->ctr_n][7] = c->x[30]; c->ctr_n++; }
 }
 
 #define A64_IHIST (1u << 20)
@@ -1867,7 +1863,7 @@ static int step(A64 *c) {
         }
     }
     if (c->nm_on && ((i & 0xfc000000u) == 0x94000000u || (i & 0xfffffc1fu) == 0xd63f0000u || (i & 0xfffff800u) == 0xd73f0800u)) { nm_probe(c, c->x[1], pc); nm_probe(c, c->x[2], pc); }
-    if (__builtin_expect(c->wb[(pc >> 2) & 4095] | (unsigned)c->tr_on, 0)) step_hooks_b(c, pc, i);
+    if (__builtin_expect(c->wb[(pc >> 2) & 4095], 0)) step_hooks_b(c, pc, i);
     if (c->aw_val && c->aw_n < 48) {
         uint32_t t6 = i >> 26; char kd = 0; uint64_t tg = 0;
         if (t6 == 0x25) { kd = 'C'; int64_t d = (int64_t)(i & 0x3ffffffu); if (d & 0x2000000) d -= 0x4000000; tg = pc + (uint64_t)(d * 4); }
@@ -2504,7 +2500,7 @@ static int a64_nn(JitSt *j, uint64_t tgt) {   /* XN_ISAMPLE: why is there no lin
 static int jit_try(A64 *c, uint64_t limit) {
     JitSt *j = c->jit ? c->jit : jit_get(c);
     if (!j || j->off) return 0;
-    if (c->tr_on | c->aw_val | (c->ct_arm_pc != 0) | (c->e6_arm & !c->e6_n)) { JR(0); return 0; }
+    if (c->aw_val | (c->ct_arm_pc != 0) | (c->e6_arm & !c->e6_n)) { JR(0); return 0; }
     uint64_t pc = c->pc;
     if (pc & 3) return 0;
     const uint8_t *page;
@@ -2635,7 +2631,7 @@ static int jit_try(A64 *c, uint64_t limit) {
 uint64_t a64_cur_block_pc(const A64 *c) { const JBlk *b = (const JBlk *)c->jit_cur; return b ? b->pc : 0; }   /* XN_PHASE=2: where the native time goes (sampler, signal context) */
 static void wb_rebuild(A64 *c) {
     uint64_t l[] = { c->e6_pc ? 0xfffffff007ed1ca8ull : 0, c->nh_pc, c->nh_pc2, c->nh_pc3, c->cap_pc, c->hk_pc, c->wp_pc, c->wp_pc ? 0xfffffff0082e94dcull : 0, c->wp_pc ? 0xfffffff008075e48ull : 0, c->wp_pc ? 0xfffffff0082e9becull : 0,
-        c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->pp_pc, c->tr_pc, c->snap_pc, c->hist_pc, c->ctr_pc, c->hle_pc, c->sha_pc, c->ret0_pc, c->wq_on ? 0xfffffff0080761f4ull : 0, c->nv_on ? 0xfffffff0080c8c60ull : 0, c->nv_on ? 0xfffffff0080c6170ull : 0, c->ub_on ? 0xfffffff008ea4388ull : 0, c->ub_on ? 0xfffffff008282e4cull : 0 };
+        c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->snap_pc, c->hist_pc, c->hle_pc, c->sha_pc, c->ret0_pc, c->wq_on ? 0xfffffff0080761f4ull : 0, c->nv_on ? 0xfffffff0080c8c60ull : 0, c->nv_on ? 0xfffffff0080c6170ull : 0, c->ub_on ? 0xfffffff008ea4388ull : 0, c->ub_on ? 0xfffffff008282e4cull : 0 };
     const int mw0 = c->mw_any;
     c->mw_any = (c->bh_hi && c->bh_n < 64) || (c->watch_hi && c->watch_n < 24) || (c->sw_hi && c->sw_n < 16) || (c->swb[0].hi && c->swb[0].n < 8) || (c->swb[1].hi && c->swb[1].n < 8);   /* 0.4.690: memory-watch recorders only while one can still record */
     if (mw0 != c->mw_any) { memset(c->tlb_tag, 0, sizeof c->tlb_tag); memset(c->tlb_hd, 0, sizeof c->tlb_hd); memset(c->tlb_hw, 0, sizeof c->tlb_hw); c->if_valid = false; }   /* watches switched on/off: refill the fast-path deltas */

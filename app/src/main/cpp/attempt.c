@@ -709,12 +709,7 @@ int a64_plist_string_value(const char *p, size_t n, const char *key, char *out, 
 /* 0.4.338: 1 = the version string "12.x[.y]" is a supported iOS major (12), 0 = another/unparsable. Only iOS 12.x on iPhone11,4 was ever tested; the attempt still runs for anything else. */
 int a64_ios_version_supported(const char *v) { return v && v[0] == '1' && v[1] == '2' && (v[2] == '.' || v[2] == 0); }
 #define TEMPSENSOR_RAW 0x8c0ull   /* PLACEHOLDER raw reading: the kernel converts raw*100*(1/64) (double constant 0x3f90000000000000 at 0x706f4a0, 0.4.144 dump) -> raw 0x8c0 = 35.0 (units: 1/64 degree, ASSUMPTION) */
-static uint64_t g_ch_fn[48], g_ch_site[48]; static int g_ch_d[48], g_ch_n;   /* 0.4.159 diagnostic: callers chain of the code referencing '/sbin/launchd' */
-int a64_attempt_chain(int i, uint64_t *fn, uint64_t *site, int *depth) { if (i < 0 || i >= g_ch_n) return 0; *fn = g_ch_fn[i]; *site = g_ch_site[i]; *depth = g_ch_d[i]; return 1; }
-static uint64_t g_bi_site[600], g_bi_tg[600]; static int g_bi_n, g_bi_cnt[48], g_bi_first[48];   /* 0.4.160 diagnostic: every bl inside the depth-4 caller of the launchd code (bsd_init?) up to the call towards launchd */
-int a64_attempt_bsdinit(int chain_i, int j, uint64_t *site, uint64_t *target) { if (chain_i < 0 || chain_i >= 48 || j < 0 || j >= g_bi_cnt[chain_i]) return 0; *site = g_bi_site[g_bi_first[chain_i] + j]; *target = g_bi_tg[g_bi_first[chain_i] + j]; return 1; }
 static uint64_t *g_sym_a; static uint32_t *g_sym_n; static char *g_sym_str; static size_t g_sym_cnt;   /* 0.4.170 diagnostic: kernelcache LC_SYMTAB (if the file carries one), sorted by address */
-const char *a64_attempt_symbolize(uint64_t va, uint64_t *off) { if (!g_sym_cnt) return 0; size_t lo = 0, hi = g_sym_cnt; while (hi - lo > 1) { size_t md = (lo + hi) / 2; if (g_sym_a[md] <= va) lo = md; else hi = md; } if (g_sym_a[lo] > va || va - g_sym_a[lo] > 0x4000) return 0; *off = va - g_sym_a[lo]; return g_sym_str + g_sym_n[lo]; }
 static int sym_cmp(const void *x, const void *y) { uint64_t a = *(const uint64_t *)x, b = *(const uint64_t *)y; return a < b ? -1 : a > b; }
 static uint64_t g_xref[4];   /* 0.4.126 diagnostic: code addresses referencing 'RAMDisk' (0,1) and 'root-matching' (2,3) */
 static const char *g_pick_name;
@@ -1045,20 +1040,6 @@ A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
           if (tgt == sva2) { if (!xr || (!(xr >= 0xfffffff007ed0000ull && xr < 0xfffffff007ee0000ull) && pc >= 0xfffffff007ed0000ull && pc < 0xfffffff007ee0000ull)) xr = pc; /* 0.4.343: prefer the reference in 0x7ed0000..0x7ee0000 (load_init_program), not the first one found (a kext/policy at 0x8e7ef14) */ hn += (size_t)snprintf(hl + hn, sizeof hl - hn, " 0x%llx", (unsigned long long)pc); } } }
       LOG("%s\n", hl);
       xr = 0xfffffff007ed1db0ull;   /* 0.4.344 diagnostic, ASSUMPTION specific to this build (iOS 12.0 16A366): the load_init_program reference found by the [vs] scan (adrp/add not adjacent, so the pair scan above misses it) */
-      if (xr) { /* 0.4.159: who calls the function that references '/sbin/launchd'? breadth-first, 5 levels, function start = nearest preceding pacibsp (ASSUMPTION; a heuristic) */
-        uint64_t cur[8], nxt[8]; int ncur = 0, nnx; g_ch_n = 0;
-        { uint64_t f = xr; for (int q = 0; q < mo.nseg; q++) { const A64Seg *g = &mo.seg[q]; if (xr >= g->vmaddr && xr < g->vmaddr + g->filesize && mo.slice_off + g->fileoff + g->filesize <= klen) { for (uint64_t o = xr - g->vmaddr; o >= 4 && xr - g->vmaddr - o < 0x4000; o -= 4) { uint32_t w; memcpy(&w, kern + mo.slice_off + g->fileoff + o, 4); if (w == 0xd503237fu) { f = g->vmaddr + o; break; } } break; } }
-          cur[ncur++] = f; g_ch_fn[g_ch_n] = f; g_ch_site[g_ch_n] = xr; g_ch_d[g_ch_n++] = 0; }
-        for (int dep = 1; dep <= 8 && ncur && g_ch_n < 44; dep++) { nnx = 0;
-          for (int q = 0; q < mo.nseg; q++) { const A64Seg *g = &mo.seg[q]; if (!(g->initprot & 4) || mo.slice_off + g->fileoff + g->filesize > klen) continue;
-            for (uint64_t o = 0; o + 4 <= g->filesize && nnx < 8; o += 4) { uint32_t w; memcpy(&w, kern + mo.slice_off + g->fileoff + o, 4); if ((w & 0xfc000000u) != 0x94000000u && (w & 0xfc000000u) != 0x14000000u) continue;
-              int64_t d = (int64_t)(w & 0x3ffffffu); if (d & 0x2000000) d -= 0x4000000; uint64_t pc = g->vmaddr + o, tg = pc + (uint64_t)(d * 4); int hit = 0; for (int k = 0; k < ncur; k++) if (cur[k] == tg) hit = 1; if (!hit) continue;
-              uint64_t f = pc; for (uint64_t o2 = o; o2 >= 4 && o - o2 < 0x4000; o2 -= 4) { uint32_t w2; memcpy(&w2, kern + mo.slice_off + g->fileoff + o2, 4); if (w2 == 0xd503237fu) { f = g->vmaddr + o2; break; } }
-              int dup = 0; for (int k = 0; k < nnx; k++) if (nxt[k] == f) dup = 1; if (dup) continue; nxt[nnx++] = f; if (g_ch_n < 48) { g_ch_fn[g_ch_n] = f; g_ch_site[g_ch_n] = pc; g_ch_d[g_ch_n++] = dep; } } }
-          ncur = nnx; memcpy(cur, nxt, sizeof nxt); } }
-      for (int k = 0; xr && k < g_ch_n; k++) { uint64_t bf = g_ch_fn[k];   /* 0.4.162: every bl of each chain function (up to the next pacibsp or 0x1800 bytes), to see where an executed function stopped */
-        for (int q = 0; q < mo.nseg; q++) { const A64Seg *g = &mo.seg[q]; if (bf < g->vmaddr || bf >= g->vmaddr + g->filesize || mo.slice_off + g->fileoff + g->filesize > klen) continue;
-          for (uint64_t pc = bf; pc < bf + 0x1800 && pc + 4 <= g->vmaddr + g->filesize && g_bi_n < 600 && g_bi_cnt[k] < 60; pc += 4) { uint32_t w; memcpy(&w, kern + mo.slice_off + g->fileoff + (pc - g->vmaddr), 4); if (pc > bf && w == 0xd503237fu) break; if ((w & 0xfc000000u) != 0x94000000u) continue; int64_t d = (int64_t)(w & 0x3ffffffu); if (d & 0x2000000) d -= 0x4000000; if (!g_bi_cnt[k]) g_bi_first[k] = g_bi_n; g_bi_cnt[k]++; g_bi_site[g_bi_n] = pc; g_bi_tg[g_bi_n++] = pc + (uint64_t)(d * 4); } break; } }
       if (xr) a64m_cpu(m)->hist_pc = xr;   /* 0.4.151: the run's [hist] line then says whether this code (the first reference to '/sbin/launchd') is ever executed */
       if (xr) for (uint64_t a = (xr - 0x300) & ~0x7full; a < xr + 0x100; a += 0x80) { char dl[1200]; size_t dn = (size_t)snprintf(dl, sizeof dl, "[stop] code 0x%llx (kernel image dump 0.4.143):", (unsigned long long)a); int okd = 0;
         for (int q = 0; q < mo.nseg && !okd; q++) { const A64Seg *g = &mo.seg[q]; if (a >= g->vmaddr && a + 0x80 <= g->vmaddr + g->filesize && mo.slice_off + g->fileoff + (a - g->vmaddr) + 0x80 <= klen) { okd = 1;

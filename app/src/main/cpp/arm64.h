@@ -95,7 +95,6 @@ typedef struct {
     bool stub_impl_regs; uint64_t (*on_impl_reg)(void *ud, unsigned key, bool write, uint64_t val); void *impl_ud;
     char trap_note[120];     /* last decoded cause of a trapped system-register access */
     uint64_t exc0_q[8][16]; uint8_t exc0_qok[8];   /* 64 bytes behind x0..x7 at the first exception (kernel pointers only) */
-    uint64_t pp_pc, pp_val, pp_x[31], pp_sp; unsigned pp_reg; int pp_hit;
     uint64_t pp2_pc, pp2_val, pp2_x[31], pp2_sp; unsigned pp2_reg; int pp2_hit;   /* second pc probe */   /* pc probe: registers captured the first time pc == pp_pc and x[pp_reg] == pp_val */
     uint64_t fiq_count;      /* CNTP FIQs delivered (MODELLED, diagnostics) */
     uint64_t exc_count;      /* exceptions taken (diagnostics) */
@@ -132,8 +131,6 @@ typedef struct {
     uint64_t hk_pc; unsigned hk_n;   /* 0.4.354 MODELLED hook: when pc==hk_pc, store byte [x19+0x10b]=1 and [x19+0x10c]=0 (see attempt.c; used for the missing SEP key store answer) */
     uint64_t wpc[4], wtg[4], wx0[4], wx1[4]; unsigned wn[4];   /* 0.4.306 diagnostic: for an indirect call at pc==wpc[i] remember the last target (low 36 bits) and the number of executions */
     uint8_t *cov, *callseen, *ex_seen; char wr_txt[512][136]; uint64_t wr_ttbr[512]; unsigned wr_fd[512], wr_n; uint64_t ex_list[1500], ex_far, ex_thr, ex_rs[256], ex_rt[256], ex_sr[256], ex_sret, ex_sx0, ex_sn; unsigned ex_sri; unsigned ex_n, ex_ri; uint64_t cov_base, cov_len; uint64_t callring[160]; unsigned call_total;   /* diagnostic: 1 bit per executed instruction word in [cov_base, cov_base+cov_len) */
-    uint64_t tr_pc; unsigned tr_n; int tr_on; uint64_t tr_pcs[400];   /* diagnostic: the 400 pcs executed from the first execution of tr_pc on */
-    uint64_t ctr_pc; int ctr_mode; unsigned ctr_total; unsigned ctr_n; uint64_t ctr[40][8];
     uint64_t nw_pc[96]; unsigned nw_n; uint64_t nw_step[96], nw_x0[96], nw_x1[96], nw_lr[96];   /* 0.4.171 diagnostic: ring of the most recently FIRST-executed instructions (the frontier of new code) */
     uint64_t cr_pc[64], cr_tg[64]; unsigned cr_n; int cr_on;   /* 0.4.157 diagnostic: ring of the last bl call sites executed with interrupts unmasked (daif==0) = what the last non-interrupt kernel thread called */
     uint64_t snap_pc, snap_fp, snap_lr, snap_sp, snap_x0, snap_step; unsigned snap_n;   /* diagnostic 0.4.212: snapshot at first entry of snap_pc */

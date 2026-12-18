@@ -424,24 +424,19 @@ void a64m_abort(A64Machine *m, const char *why) {
 }
 void a64m_set_mpidr(A64Machine *m, uint64_t v) { m->cpu.mpidr = v; }
 void a64m_set_store_watch(A64Machine *m, uint64_t pa, uint64_t len) { m->cpu.sw_lo = pa; m->cpu.sw_hi = pa + len; }
-static uint64_t g_tbl_va, g_tbl_stride, g_tbl_n;
 static uint64_t g_dt_phys, g_diag_va[6], g_diag_len[6], g_ddv[3], g_ddl[3]; static unsigned g_diag_n;
 void a64m_set_diag_code(A64Machine *m, uint64_t va, uint64_t len) { (void)m; if (!va) { g_diag_n = 0; return; } if (g_diag_n < 6) { g_diag_va[g_diag_n] = va; g_diag_len[g_diag_n] = len; g_diag_n++; } }
 void a64m_set_pc_probe2(A64Machine *m, uint64_t pc, unsigned reg, uint64_t val) { m->cpu.pp2_pc = pc; m->cpu.pp2_reg = reg; m->cpu.pp2_val = val; m->cpu.pp2_hit = 0; }
-void a64m_set_pc_probe(A64Machine *m, uint64_t pc, unsigned reg, uint64_t val) { m->cpu.pp_pc = pc; m->cpu.pp_reg = reg; m->cpu.pp_val = val; m->cpu.pp_hit = 0; }
 static int g_vw = A64M_VID_W, g_vh = A64M_VID_H;
 static int vclamp(int v, int d) { if (v < 128 || v > 2400) return d; return v & ~1; }
 void a64m_set_video_size(int w, int h) { g_vw = vclamp(w, A64M_VID_W); g_vh = vclamp(h, A64M_VID_H); }
 int a64m_video_w(void) { return g_vw; }
 int a64m_video_h(void) { return g_vh; }
 void a64m_nm_add_dt_name(A64Machine *m, const char *name) { a64_nm_add_dt_name(&m->cpu, name); }
-void a64m_set_diag_table(A64Machine *m, uint64_t va, uint64_t stride, uint64_t n) { (void)m; g_tbl_va = va; g_tbl_stride = stride; g_tbl_n = n; }
-void a64m_set_diag_data(A64Machine *m, uint64_t va, uint64_t len) { a64m_set_diag_data2(m, 0, va, len); }
 void a64m_set_diag_data2(A64Machine *m, unsigned idx, uint64_t va, uint64_t len) { (void)m; if (idx < 3) { g_ddv[idx] = va; g_ddl[idx] = len; } }
 void a64m_set_quiet_exc(A64Machine *m, int q) { (void)m; g_quiet_exc = q; }
 void a64m_set_value_watch(A64Machine *m, uint64_t v) { m->cpu.vw_val = v; }
 void a64m_set_store_watch2(A64Machine *m, int i, uint64_t pa, uint64_t len) { m->cpu.swb[i].lo = pa; m->cpu.swb[i].hi = pa + len; }
-static uint64_t g_ref_va[4]; static unsigned g_ref_n;
 void a64m_set_coverage(A64Machine *m, uint64_t base, uint64_t len) {
     free(m->cpu.cov); free(m->cpu.callseen); m->cpu.cov = calloc((size_t)(len / 32 + 1), 1); m->cpu.callseen = calloc((size_t)(len / 32 + 1), 1);
     m->cpu.cov_base = base; m->cpu.cov_len = len; m->cpu.call_total = 0;
@@ -450,7 +445,6 @@ void a64m_set_coverage(A64Machine *m, uint64_t base, uint64_t len) {
     m->cpu.wpc[0] = 0xfffffff008151d70ull; m->cpu.wpc[1] = 0xfffffff008151d24ull;   /* 0.4.352: the two indirect calls of the SecureRoot-like platform-function handler (branch that answers the bootstrap thread; x1 = symbol name) */ /* old: 0xfffffff008149510ull   /* 0.4.310 diagnostic: the vtable+0x5c0 call in iovmMapMemory; x0 = the DART mapper object */
     if (!m->cpu.cov || !m->cpu.callseen) { free(m->cpu.cov); free(m->cpu.callseen); m->cpu.cov = m->cpu.callseen = NULL; m->cpu.cov_len = 0; }
 }
-void a64m_set_ref_scan(A64Machine *m, unsigned idx, uint64_t va) { (void)m; if (idx < 4) { g_ref_va[idx] = va; if (idx + 1 > g_ref_n) g_ref_n = idx + 1; } }
 /* find instructions that reference a kernel global: ADRP rd, page ; then within 6 words LDR/STR (unsigned offset) or ADD with Rn==rd and the exact page offset */
 static void dump_refs(A64Machine *m) {
     if (!m->cpu.cov) return;
@@ -464,43 +458,6 @@ static void dump_refs(A64Machine *m) {
             o3 += snprintf(l3 + o3, sizeof l3 - (size_t)o3, " %s@%llx", m->cpu.nm[q], (unsigned long long)m->cpu.nm_pc[q]);
             if (o3 > 150 || q + 1 == m->cpu.nm_n || q + 1 == 48) { a64m_log(m, "[stop]%s\n", l3); o3 = 0; l3[0] = 0; }
         }
-    }
-    if (!g_ref_n) return;
-    uint64_t lo = m->cpu.cov_base, len = m->cpu.cov_len;
-    for (unsigned t = 0; t < g_ref_n; t++) {
-        uint64_t tv = g_ref_va[t]; if (!tv) continue;
-        a64m_log(m, "[stop] instructions that reference kernel global 0x%llx (ADRP+LDR/STR/ADD; '+' ran, '-' never ran; l = load, s = STORE, a = address taken):\n", (unsigned long long)tv);
-        char ln[240]; int o = 0; unsigned found = 0, quiet = 0;
-        uint8_t *base = a64m_ram_at(m, m->phys_base + (lo - m->virt_base), (size_t)len);
-        if (!base) { a64m_log(m, "[stop]  (image not addressable)\n"); continue; }
-        for (uint64_t off = 0; off + 4 <= len && found < 400; off += 4) {
-            uint32_t w; memcpy(&w, base + off, 4);
-            if ((w & 0x9f000000u) != 0x90000000u) continue;
-            int64_t imm = (int64_t)(((w >> 5) & 0x7ffffu) << 2 | ((w >> 29) & 3u)); if (imm & 0x100000) imm -= 0x200000;
-            uint64_t page = ((lo + off) & ~0xfffull) + (uint64_t)(imm << 12);
-            if (page != (tv & ~0xfffull)) continue;
-            unsigned rd = w & 31;
-            for (int k = 1; k <= 6 && off + 4 + 4 * (uint64_t)k <= len + 4; k++) {
-                if (off + 4 * (uint64_t)k + 4 > len) break;
-                uint32_t v; memcpy(&v, base + off + 4 * (uint64_t)k, 4);
-                if (((v >> 5) & 31) != rd) continue;
-                uint64_t offv = (uint64_t)-1;
-                if ((v & 0x3b000000u) == 0x39000000u) offv = (uint64_t)((v >> 10) & 0xfff) << (v >> 30);
-                else if ((v & 0xff800000u) == 0x91000000u) offv = (v >> 10) & 0xfff;
-                if (offv != (tv & 0xfff)) continue;
-                uint64_t pcv = lo + off + 4 * (uint64_t)k; uint64_t co = pcv - lo;
-                int ran = (m->cpu.cov[co >> 5] >> ((co >> 2) & 7)) & 1;
-                char kind = ((v & 0xff800000u) == 0x91000000u) ? 'a' : (((v >> 22) & 3) == 0 ? 's' : 'l');   /* a = address (ADD), s = store, l = load */
-                found++;
-                if (!ran && kind == 'l') { quiet++; break; }   /* never-executed plain loads are only counted */
-                o += snprintf(ln + o, sizeof ln - (size_t)o, " %c%c%llx", ran ? '+' : '-', kind, (unsigned long long)pcv);
-                if (o > 200) { a64m_log(m, "[stop] %s\n", ln); o = 0; }
-                break;
-            }
-        }
-        if (o) a64m_log(m, "[stop] %s\n", ln);
-        a64m_log(m, "[stop]  %u references in all, %u of them never-executed plain loads (not listed)\n", found, quiet);
-        if (!found) a64m_log(m, "[stop]  (none found)\n");
     }
 }
 /* 0.4.72: find a text in the kernel image, find the code that references it (ADRP+ADD) and dump the code around the first reference. Valid for any kernelcache; nothing about the text is assumed. */
@@ -531,9 +488,6 @@ static void dump_strrefs(A64Machine *m) {
         if (ref) dump_code_cap(m, ref - g_dstr_before[t], ref + g_dstr_after[t], g_dstr_before[t] + g_dstr_after[t] + 0x20);
     }
 }
-void a64m_set_pc_trace(A64Machine *m, uint64_t va) { m->cpu.tr_pc = va; m->cpu.tr_n = 0; m->cpu.tr_on = 0; }
-void a64m_set_call_trace(A64Machine *m, uint64_t va) { m->cpu.ctr_pc = va; m->cpu.ctr_mode = 0; }
-void a64m_set_call_trace_regs(A64Machine *m, uint64_t va) { m->cpu.ctr_pc = va; m->cpu.ctr_mode = 1; }
 void a64m_set_dt_phys(A64Machine *m, uint64_t pa) { (void)m; g_dt_phys = pa; }
 static A64SocNode g_soc[300]; static int g_soc_n;
 void a64m_set_soc_nodes(A64Machine *m, const A64SocNode *nodes, int n) { (void)m; if (n > 300) n = 300; if (n < 0) n = 0; memcpy(g_soc, nodes, (size_t)n * sizeof *nodes); g_soc_n = n; }
@@ -682,31 +636,6 @@ static void dump_strs(A64Machine *m, uint64_t va, uint64_t len) {
         }
     }
 }
-static uint64_t g_caller_va;
-void a64m_set_caller_scan(A64Machine *m, uint64_t va) { (void)m; g_caller_va = va; }
-/* the function containing g_caller_va (nearest PACIBSP, hint #27, going backwards) and everything that calls it with BL */
-static void dump_callers(A64Machine *m) {
-    if (!g_caller_va || !m->cpu.cov) return;
-    uint64_t lo = m->cpu.cov_base, len = m->cpu.cov_len;
-    uint8_t *base = a64m_ram_at(m, m->phys_base + (lo - m->virt_base), (size_t)len); if (!base) return;
-    uint64_t f = g_caller_va & ~3ull, lim = f > lo + 0x1000 ? f - 0x1000 : lo; uint32_t w = 0;
-    for (; f >= lim; f -= 4) { memcpy(&w, base + (f - lo), 4); if (w == 0xd503237fu) break; }
-    if (w != 0xd503237fu) { a64m_log(m, "[stop] no function start (PACIBSP) found within 0x1000 bytes before 0x%llx\n", (unsigned long long)g_caller_va); return; }
-    a64m_log(m, "[stop] the function containing 0x%llx starts at 0x%llx; BL calls to it (+ ran / - never ran), with the start of the calling function:\n", (unsigned long long)g_caller_va, (unsigned long long)f);
-    unsigned n = 0;
-    for (uint64_t off = 0; off + 4 <= len && n < 16; off += 4) {
-        uint32_t v; memcpy(&v, base + off, 4);
-        if ((v & 0xfc000000u) != 0x94000000u) continue;
-        int64_t d = (int64_t)(v & 0x3ffffffu); if (d & 0x2000000) d -= 0x4000000;
-        if (lo + off + (uint64_t)(d * 4) != f) continue;
-        uint64_t cf = lo + off; uint32_t z = 0; uint64_t cl = cf > lo + 0x4000 ? cf - 0x4000 : lo;
-        for (; cf >= cl; cf -= 4) { memcpy(&z, base + (cf - lo), 4); if (z == 0xd503237fu) break; }
-        uint64_t co = lo + off - lo; int ran = (m->cpu.cov[co >> 5] >> ((co >> 2) & 7)) & 1;
-        a64m_log(m, "[stop]  %cbl at 0x%llx, in the function starting at 0x%llx\n", ran ? '+' : '-', (unsigned long long)(lo + off), (unsigned long long)(z == 0xd503237fu ? cf : 0));
-        n++;
-    }
-    if (!n) a64m_log(m, "[stop]  (no direct BL to it found; it may be called through a pointer)\n");
-}
 void a64m_set_block_hist(A64Machine *m, uint64_t pa, uint64_t len) { m->cpu.bh_lo = pa; m->cpu.bh_hi = pa + len; m->cpu.bh_n = 0; g_diag_dumped = 0; }
 void a64m_set_arg_watch(A64Machine *m, uint64_t v) { m->cpu.aw_val = v; m->cpu.aw_n = 0; }
 unsigned a64m_arg_watch_count(A64Machine *m) { return m->cpu.aw_n; }
@@ -721,12 +650,6 @@ static void dump_diag(A64Machine *m) {
     if (m->cpu.bh_hi) {
         a64m_log(m, "[stop] history of accesses to physical block 0x%llx+0x%llx (stores, plus loads of the first word; %u shown; step pc lr caller-of-lr off size val):\n", (unsigned long long)m->cpu.bh_lo, (unsigned long long)(m->cpu.bh_hi - m->cpu.bh_lo), m->cpu.bh_n);
         for (unsigned k = 0; k < m->cpu.bh_n; k++) a64m_log(m, "[stop] %c %llu %llx %llx %llx +%llx %u %llx\n", m->cpu.bh[k].wr ? 'W' : 'R', (unsigned long long)m->cpu.bh[k].steps, (unsigned long long)m->cpu.bh[k].pc, (unsigned long long)m->cpu.bh[k].lr, (unsigned long long)m->cpu.bh[k].lr2, (unsigned long long)m->cpu.bh[k].off, m->cpu.bh[k].sz, (unsigned long long)m->cpu.bh[k].val);
-    }
-    if (m->cpu.pp_pc) {
-        if (m->cpu.pp_hit) {
-            a64m_log(m, "[stop] probe: first time pc=0x%llx with x%u == 0x%llx (sp=0x%llx):\n", (unsigned long long)m->cpu.pp_pc, m->cpu.pp_reg, (unsigned long long)m->cpu.pp_val, (unsigned long long)m->cpu.pp_sp);
-            for (int r = 0; r < 31; r += 4) a64m_log(m, "[stop]  x%-2d=%llx x%-2d=%llx x%-2d=%llx x%-2d=%llx\n", r, (unsigned long long)m->cpu.pp_x[r], r + 1, (unsigned long long)m->cpu.pp_x[r + 1], r + 2 < 31 ? r + 2 : 30, (unsigned long long)m->cpu.pp_x[r + 2 < 31 ? r + 2 : 30], r + 3 < 31 ? r + 3 : 30, (unsigned long long)m->cpu.pp_x[r + 3 < 31 ? r + 3 : 30]);
-        } else a64m_log(m, "[stop] probe: pc=0x%llx with x%u == 0x%llx was never reached\n", (unsigned long long)m->cpu.pp_pc, m->cpu.pp_reg, (unsigned long long)m->cpu.pp_val);
     }
     if (m->cpu.pp2_pc) {
         if (m->cpu.pp2_hit) {
@@ -753,25 +676,6 @@ static void dump_diag(A64Machine *m) {
                   if (peek64_dbg(m, prov, &vt)) { vt |= 0xffffff8000000000ull; if (peek64_dbg(m, vt + 0x540, &tgt)) { tgt |= 0xffffff8000000000ull; a64m_log(m, "[stop] probe2 provider vtable 0x%llx, method +0x540 = 0x%llx, code:\n", (unsigned long long)vt, (unsigned long long)tgt); dump_code_cap(m, tgt, tgt + 0x20, 0x30); } }
               } }
         } else a64m_log(m, "[stop] probe2: pc=0x%llx with x%u == 0x%llx was never reached\n", (unsigned long long)m->cpu.pp2_pc, m->cpu.pp2_reg, (unsigned long long)m->cpu.pp2_val);
-    }
-    if (g_tbl_n) {
-        a64m_log(m, "[stop] table at 0x%llx, %llu entries of 0x%llx bytes: words 0..3 and the descriptor behind word 2 (texts where a word points to one):\n", (unsigned long long)g_tbl_va, (unsigned long long)g_tbl_n, (unsigned long long)g_tbl_stride);
-        for (uint64_t e = 0; e < g_tbl_n; e++) {
-            uint64_t base = g_tbl_va + e * g_tbl_stride, q[4]; char line[700]; int n = 0; bool ok = true;
-            for (int k = 0; k < 4; k++) if (!peek64_dbg(m, base + 8u * (uint64_t)k, &q[k])) { ok = false; break; }
-            if (!ok) { a64m_log(m, "[stop]  #%llu %llx: (unreadable)\n", (unsigned long long)e, (unsigned long long)base); continue; }
-            n += snprintf(line + n, sizeof line - (size_t)n, " #%llu %llx:", (unsigned long long)e, (unsigned long long)base);
-            for (int k = 0; k < 4; k++) { char tb[100]; n += snprintf(line + n, sizeof line - (size_t)n, " %llx", (unsigned long long)q[k]); if (text_at(m, q[k], tb, sizeof tb) >= 3) n += snprintf(line + n, sizeof line - (size_t)n, "\"%.60s\"", tb); }
-            uint64_t d[4];
-            if (q[2] >= 0xfffffff000000000ull && peek64_dbg(m, q[2], &d[0]) && peek64_dbg(m, q[2] + 8, &d[1]) && peek64_dbg(m, q[2] + 16, &d[2]) && peek64_dbg(m, q[2] + 24, &d[3])) {
-                n += snprintf(line + n, sizeof line - (size_t)n, " | desc");
-                for (int k = 0; k < 4; k++) { char tb[100]; n += snprintf(line + n, sizeof line - (size_t)n, " %llx", (unsigned long long)d[k]); if (text_at(m, d[k], tb, sizeof tb) >= 3) n += snprintf(line + n, sizeof line - (size_t)n, "\"%.60s\"", tb); }
-            }
-            a64m_log(m, "[stop]%s\n", line);
-            { uint64_t x; n = 0; line[0] = 0; n += snprintf(line + n, sizeof line - (size_t)n, "     +0x20..0x58:");
-              for (int k = 4; k < 12; k++) { char tb[100]; if (!peek64_dbg(m, base + 8u * (uint64_t)k, &x)) { n += snprintf(line + n, sizeof line - (size_t)n, " ?"); continue; } n += snprintf(line + n, sizeof line - (size_t)n, " %llx", (unsigned long long)x); if (text_at(m, x, tb, sizeof tb) >= 3) n += snprintf(line + n, sizeof line - (size_t)n, "\"%.40s\"", tb); }
-              a64m_log(m, "[stop]%s\n", line); }
-        }
     }
     for (unsigned w = 0; w < g_diag_n; w++) { a64m_log(m, "[stop] diagnostic code window %u:\n", w); dump_code_cap(m, g_diag_va[w], g_diag_va[w] + g_diag_len[w], g_diag_len[w] + 0x20); dump_strs(m, g_diag_va[w], g_diag_len[w] + 0x20); }
     for (unsigned k = 0; k < 3; k++) {
@@ -826,23 +730,6 @@ static void dump_watch(A64Machine *m) {
         for (unsigned k = 0; k < c->swb[i].n; k++) a64m_log(m, " %llx@%llx", (unsigned long long)c->swb[i].e[k].val, (unsigned long long)c->swb[i].e[k].pc);
         uint8_t *p = a64m_ram_at(m, c->swb[i].lo, 8); uint64_t cur = 0; if (p) memcpy(&cur, p, 8);
         a64m_log(m, " | now %llx\n", (unsigned long long)cur);
-    }
-    if (c->tr_pc) {
-        a64m_log(m, "[stop] the %u instructions executed from the first execution of pc 0x%llx on (pc only, 8 per line):\n", c->tr_n, (unsigned long long)c->tr_pc);
-        for (unsigned q = 0; q < c->tr_n; q += 8) {
-            char ln[200]; int o = 0;
-            for (unsigned r = q; r < q + 8 && r < c->tr_n; r++) o += snprintf(ln + o, sizeof ln - o, " %llx", (unsigned long long)c->tr_pcs[r]);
-            a64m_log(m, "[stop] %s\n", ln);
-        }
-    }
-    if (c->ctr_pc && c->ctr_mode == 1) {
-        unsigned tot = c->ctr_total, n = tot < 40 ? tot : 40;
-        a64m_log(m, "[stop] the last %u of %u executions of pc 0x%llx (x0 x8 x9 x10 x24 x25 x26 x27), oldest first:\n", n, tot, (unsigned long long)c->ctr_pc);
-        for (unsigned q = 0; q < n; q++) { unsigned k2 = tot < 40 ? q : (tot + q) % 40;
-            a64m_log(m, "[stop]  #%u %llx %llx %llx %llx %llx %llx %llx %llx\n", tot - n + q, (unsigned long long)c->ctr[k2][0], (unsigned long long)c->ctr[k2][1], (unsigned long long)c->ctr[k2][2], (unsigned long long)c->ctr[k2][3], (unsigned long long)c->ctr[k2][4], (unsigned long long)c->ctr[k2][5], (unsigned long long)c->ctr[k2][6], (unsigned long long)c->ctr[k2][7]); }
-    } else if (c->ctr_pc) {
-        a64m_log(m, "[stop] calls to 0x%llx (only delta!=0, first %u; x0 x1 x2 x3 x4 x5 x6 lr):\n", (unsigned long long)c->ctr_pc, c->ctr_n);
-        for (unsigned k = 0; k < c->ctr_n; k++) a64m_log(m, "[stop]  #%u %llx %llx %llx %llx %llx %llx %llx lr=%llx\n", k, (unsigned long long)c->ctr[k][0], (unsigned long long)c->ctr[k][1], (unsigned long long)c->ctr[k][2], (unsigned long long)c->ctr[k][3], (unsigned long long)c->ctr[k][4], (unsigned long long)c->ctr[k][5], (unsigned long long)c->ctr[k][6], (unsigned long long)c->ctr[k][7]);
     }
     if (!c->watch_n || !getenv("A64_DUMP_BOOTARGS_WATCH")) return;   /* boot_args accesses are known; omitted to keep the log short */
     a64m_log(m, "[stop] guest accesses to boot_args (first %u; offset size R/W value pc):\n", c->watch_n);
@@ -969,7 +856,7 @@ static void finish(A64Machine *m, A64MState st) {
             a64m_log(m, "[stop] last executed pc=0x%llx (kernel virtual 0x%llx), instruction word 0x%08x, x0=0x%llx x1=0x%llx lr=0x%llx sp=0x%llx\n",
                      (unsigned long long)pc, (unsigned long long)kvirt(m, pc), insn,
                      (unsigned long long)c->x[0], (unsigned long long)c->x[1], (unsigned long long)c->x[30], (unsigned long long)c->sp);
-            if (!m->stop_dumped) { dump_regs(m); dump_diag(m); dump_strrefs(m); dump_refs(m); dump_callers(m); dump_exceptions(m); dump_watch(m); dump_code(m, pc, pc); }   /* 0.4.71: not printed a second time after the stuck-loop report */
+            if (!m->stop_dumped) { dump_regs(m); dump_diag(m); dump_strrefs(m); dump_refs(m); dump_exceptions(m); dump_watch(m); dump_code(m, pc, pc); }   /* 0.4.71: not printed a second time after the stuck-loop report */
         }
         if (m->raw) a64m_log(m, "[emu] hint: a raw image that faults within a few instructions is usually not AArch64 code at all (32-bit ARM, compressed, encrypted or wrapped in a container). Open the Diagnostics tab and inspect the file.\n");
     } else if (st == A64M_POWEROFF) {
@@ -1020,7 +907,7 @@ A64MState a64m_run(A64Machine *m, uint64_t max_steps, bool realtime) {
             m->cpu.fault = 1;
             a64m_log(m, "\n[stop] loop window virtual 0x%llx..0x%llx\n", (unsigned long long)kvirt(m, m->pmin), (unsigned long long)kvirt(m, m->pmax));
             dump_code(m, m->cpu.pc, m->cpu.pc);
-            dump_regs(m); dump_diag(m); dump_strrefs(m); dump_refs(m); dump_callers(m); dump_exceptions(m); dump_watch(m);
+            dump_regs(m); dump_diag(m); dump_strrefs(m); dump_refs(m); dump_exceptions(m); dump_watch(m);
             if (m->cpu.exc_count)
                 a64m_log(m, "[stop] the loop follows an exception: ESR_EL1=0x%llx ELR_EL1=0x%llx (kernel virtual 0x%llx) VBAR_EL1=0x%llx cause: %s\n"
                          "[stop] i.e. the guest hit something this emulator lacks, installed its own handler, and that handler just spins.\n",

@@ -94,15 +94,7 @@ int a64m_add_unknown_mmio(A64Machine *m, uint64_t pa, uint64_t size);   /* MODEL
 int a64m_add_s5l_uart(A64Machine *m, uint64_t pa, uint64_t size);   /* MODELLED Apple S5L UART at a physical address taken from the DeviceTree */
 void a64m_set_diag_data2(A64Machine *m, unsigned idx, uint64_t va, uint64_t len);   /* up to 3 windows */
 void a64m_set_pc_probe2(A64Machine *m, uint64_t pc, unsigned reg, uint64_t val);   /* second probe; dumps code at the (PAC-stripped) value of x8 */
-void a64m_set_pc_probe(A64Machine *m, uint64_t pc, unsigned reg, uint64_t val);   /* diagnostic: capture registers the first time pc is reached with x[reg] == val */
-void a64m_set_diag_table(A64Machine *m, uint64_t va, uint64_t stride, uint64_t n);   /* diagnostic: print a table of structures with their text pointers */
-void a64m_set_diag_data(A64Machine *m, uint64_t va, uint64_t len);   /* diagnostic: dump guest memory (kernel virtual) in the stop report */
 void a64m_set_coverage(A64Machine *m, uint64_t base, uint64_t len);   /* diagnostic: which instruction words ran */
-void a64m_set_ref_scan(A64Machine *m, unsigned idx, uint64_t va);   /* diagnostic: list the code that references a kernel global */
-void a64m_set_caller_scan(A64Machine *m, uint64_t va);   /* diagnostic: who calls the function containing va */
-void a64m_set_pc_trace(A64Machine *m, uint64_t va);   /* diagnostic: record the 400 pcs from the first execution of va on */
-void a64m_set_call_trace(A64Machine *m, uint64_t va);
-void a64m_set_call_trace_regs(A64Machine *m, uint64_t va);   /* ring of the last 40 executions of one instruction: x0 x8 x9 x10 x24 x25 x26 x27 */
 void a64m_set_dt_phys(A64Machine *m, uint64_t pa);
 void a64m_set_store_watch(A64Machine *m, uint64_t pa, uint64_t len);
 void a64m_set_mpidr(A64Machine *m, uint64_t v);

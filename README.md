@@ -20,13 +20,15 @@ This is a research project. It is **not** an iOS emulator you can use, and it ne
 
 | Stage | State |
 |---|---|
-| AArch64 core (EL0/EL1, MMU with 16 KiB pages, exceptions, IRQ, timer, FP/SIMD, exclusives) | ✅ working, covered by host tests. Pointer authentication is *modelled*: signatures are not computed, `AUT*` always succeeds |
+| AArch64 core (EL0/EL1, MMU with 16 KiB pages, exceptions, IRQ, timer, FP/SIMD, exclusives) | ✅ working, covered by host tests (instruction tests, differential fuzzers). Pointer authentication is *modelled*: signatures are not computed, `AUT*` always succeeds |
+| Execution engines | ✅ C block engine everywhere; native arm64 code emitter on 64-bit ARM phones (armeabi-v7a stays on the C engine) |
 | Loading the real kernelcache from the IPSW (IMG4 → LZFSE → Mach-O) | ✅ working |
-| XNU boot: `kernel_bootstrap`, IOKit matching, dozens of Apple drivers start | ✅ reaches the scheduler idle loop |
-| Root filesystem (RAM disk) mounted by `bsd_init` | ✅ `hfs: mounted …CustomerRamDisk` |
-| `/sbin/launchd` started | ❌ **not yet** |
+| XNU boot: `kernel_bootstrap`, IOKit matching, dozens of Apple drivers start | ✅ reaches the scheduler and the root mount |
+| Root filesystem | ✅ the APFS rootfs DMG of the IPSW is read through as `disk0` (the GPT is presented with the APFS container as `disk0s1`, `MODELLED`); the kernel mounts `disk0s1s1` |
+| `/sbin/launchd` | ✅ starts at EL0 and runs boot tasks; `fsck_hfs` on the APFS container is `MODELLED` to succeed |
+| Next walls | ⏳ SEP firmware (`init_data_protection`), trust cache / AMFI proper, IOMobileFramebuffer, keybag, effaceable storage |
 
-Several IOKit threads still wait for platform functions (`function-*`) whose providers (GPIO, SMC, PMU, accessory port) need real hardware that XNUron does not model. Finding out which of these actually blocks `launchd` is the current work.
+Several IOKit pieces still need hardware XNUron does not model (GPIO, SMC, PMU, SEP); they are stubbed or `MODELLED` one wall at a time.
 The detailed, version-by-version story, with every stop analysed, is in [`docs/CHANGELOG.md`](docs/CHANGELOG.md) (Russian).
 
 ## ✦ Supported firmware
@@ -47,7 +49,7 @@ Anything that is not iOS 12 is **not supported**. If you feed XNUron such an IPS
 
 ### Android app
 Every push to `main` builds an APK and publishes it under **[Releases](../../releases)** (tag `v<version>`, pre-release).
-Open it, point it at an IPSW, and read the log.
+Open it, point it at an IPSW and start. The app always boots the full root filesystem. **Settings → Boot display** chooses what the screen shows while it runs: the guest text, a clean screen (neutral mark and a progress bar, the full log stays on the Kernel tab) or the live kernel log text. Frames are presented at the display refresh rate with smooth scrolling.
 
 ### Host tests
 Needs `gcc`, `clang`, `ld.lld`, `llvm-objcopy`, `python3` (Java optional).
@@ -57,7 +59,7 @@ tests/run_all.sh        # prints ALL TEST GROUPS PASSED on success
 ```
 
 ### Headless boot attempt (GitHub Actions)
-**Actions → Boot attempt (headless) → Run workflow.** It builds the same C sources as the APK, fetches the public IPSW, runs the boot attempt and publishes `boot.log` / `boot.err` to the `boot-log` release.
+**Actions → Boot attempt (headless) → Run workflow.** It builds the same C sources as the APK, fetches the public IPSW, runs the boot attempt and publishes `boot.log` / `boot.err` to the `boot-log` release. Tick `rootfs` for the full-rootfs boot; `findstr` / `dumpfn` / `peek` inspect the kernel image and RAM after the run.
 
 ## ✦ Repository map
 
@@ -66,8 +68,8 @@ tests/run_all.sh        # prints ALL TEST GROUPS PASSED on success
 | `app/src/main/cpp` | AArch64 interpreter, virtual machine, loaders, the IPSW boot attempt (C) |
 | `app/src/main/java` | Android shell (Java) |
 | `tests/` | Host tests (`tests/run_all.sh`) |
-| `tools/` | Headless runner (`boot_cli.c`), IPSW helpers, guest build scripts |
-| `guest/` | Small self-made test guest kernel |
+| `tools/` | Headless runner (`boot_cli.c`), IPSW lookup and crash symbolizer scripts, guest build script |
+| `guest/` | Small self-made test guest kernel (source of `guest_image.h`) |
 | `docs/` | [`CHANGELOG.md`](docs/CHANGELOG.md) (full history) |
 
 ## ✦ Legal
