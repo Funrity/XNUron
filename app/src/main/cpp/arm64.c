@@ -59,7 +59,7 @@ static bool timer_asserted(const A64 *c) {
 bool a64_irq_asserted(const A64 *c) {
     return c->irq_line || (!(c->cntv_ctl & 2) && timer_asserted(c));
 }
-/* MODELLED (0.4.33): the EL1 physical timer (CNTP) is delivered as a FIQ, as on Apple SoCs (the kernel's decrementer). Real hardware
+/* MODELLED (): the EL1 physical timer (CNTP) is delivered as a FIQ, as on Apple SoCs (the kernel's decrementer). Real hardware
    gates this with Apple-specific registers; here only the architectural enable/mask bits of CNTP_CTL_EL0 count. */
 static bool fiq_asserted(const A64 *c) {
     return (c->cntp_ctl & 3) == 1 && a64_counter(c) >= c->cntp_cval;
@@ -94,29 +94,29 @@ static int fatal(A64 *c, const char *msg, uint64_t val);
 static bool peek64(A64 *c, uint64_t va, uint64_t *out);
 static int take_exc(A64 *c, int kind, uint32_t esr, uint64_t ret_pc) {
     if (c->mode == A64_MODE_SYSTEM && c->el == 1 && c->exc_count && ret_pc >= c->vbar_el1 && ret_pc < c->vbar_el1 + 0x800) {
-        char m[300];
+        char m[640];
         snprintf(m, sizeof m, "exception inside the exception vector itself (the handler at 0x%llx faulted again: new ESR=0x%x FAR=0x%llx; first exception ESR_EL1=0x%llx FAR_EL1=0x%llx; sp=0x%llx) - endless loop avoided. Cause of first exception: %s",
                  (unsigned long long)ret_pc, esr, (unsigned long long)c->far_el1, (unsigned long long)c->esr_el1, (unsigned long long)c->far_el1, (unsigned long long)c->sp,
                  c->trap_note[0] ? c->trap_note : "see ESR_EL1");
         return fatal(c, m, esr);
     }
     if (c->mode == A64_MODE_SYSTEM && kind == 0) {          /* synchronous exceptions only: interrupts are legitimately frequent */
-        if ((esr >> 26) == 0x15) { if ((int)c->x[16] == 1 && c->fsck_ttbr && (c->ttbr0_el1 == c->fsck_ttbr || c->fsck_ttbr == ~0ull) && c->x[0] == 8 && !getenv("XN_NOFSCKOK")) { static int nf; if (nf++ < 4) fprintf(stderr, "[fsck] MODELLED: raw-device reader (fsck_hfs on the APFS container) exits 0 instead of 8\n"); c->x[0] = 0; c->fsck_ttbr = (c->fsck_ttbr == ~0ull) ? 0 : ~0ull; }   /* 0.4.802 MODELLED: the reader, then its wrapper/parent (next exit(8)) */ if (c->svc_n < 96) { c->svc_nr[c->svc_n] = (uint32_t)c->x[16]; c->svc_pc[c->svc_n] = ret_pc; } c->svl_nr[c->svc_n & 4095] = (uint32_t)c->x[16]; c->svl_pc[c->svc_n & 4095] = ret_pc; c->svl_x0[c->svc_n & 4095] = c->x[0]; c->svl_x1[c->svc_n & 4095] = c->x[1]; c->svl_x2[c->svc_n & 4095] = c->x[2]; c->svl_x3[c->svc_n & 4095] = c->x[3]; c->svl_ret[c->svc_n & 4095] = ~0ull - 1; c->svl_ttbr[c->svc_n & 4095] = c->ttbr0_el1; c->svc_pend = c->svc_n + 1; if (((int)c->x[16] == 4 || (int)c->x[16] == 397) && (c->x[0] == 1 || c->x[0] == 2) && c->x[2] > 0) { unsigned wi = c->wr_n++ & 511; uint64_t nb = c->x[2] > 128 ? 128 : c->x[2]; unsigned k = 0; for (uint64_t o = 0; o < nb; o += 8) { uint64_t w; if (!peek64(c, c->x[1] + o, &w)) break; for (int q = 0; q < 8 && o + q < nb; q++) c->wr_txt[wi][k++] = (char)(w >> (8 * q)); } c->wr_txt[wi][k] = 0; c->wr_ttbr[wi] = c->ttbr0_el1; c->wr_fd[wi] = (unsigned)c->x[0]; }   /* 0.4.406: what user processes write to the console */
-        c->svc_pend = c->svc_n + 1; { unsigned si = c->svc_n & 4095; for (int q = 0; q < 12; q++) c->svl_str[si][q] = 0; int sn = (int)c->x[16]; uint64_t pa0 = (sn == 244 || sn == 397 || sn == 4) ? c->x[1] : (sn == 59) ? c->x[0] : c->x[0]; if (sn == 5 || sn == 338 || sn == 189 || sn == 244 || sn == 59 || sn == -31 || ((sn == 397 || sn == 4) && c->x[0] >= 1 && c->x[0] <= 3)) for (int q = 0; q < 12; q++) { uint64_t w; if (!peek64(c, pa0 + 8u * (uint64_t)q, &w)) break; c->svl_str[si][q] = w; } if ((sn == 397 || sn == 4) && c->x[0] >= 1 && c->x[0] <= 3 && c->gw_n < 3000 && c->svl_str[si][0]) { char pb[97]; memcpy(pb, c->svl_str[si], 96); pb[96] = 0; for (int z = 0; z < 96; z++) if (pb[z] && (pb[z] < 32 || pb[z] > 126)) pb[z] = '?'; if (strlen(pb) > 3 && !strstr(pb, "launchd")) { c->gw_n++; fprintf(stderr, "[gw] %s\n", pb); } } } c->svc_n++; }   /* 0.4.451: 96-byte paths, + posix_spawn(244, path in x1) / execve(59) */
+        if ((esr >> 26) == 0x15) { if ((int)c->x[16] == 1 && c->fsck_ttbr && (c->ttbr0_el1 == c->fsck_ttbr || c->fsck_ttbr == ~0ull) && c->x[0] == 8 && !getenv("XN_NOFSCKOK")) { static int nf; if (nf++ < 4) fprintf(stderr, "[fsck] MODELLED: raw-device reader (fsck_hfs on the APFS container) exits 0 instead of 8\n"); c->x[0] = 0; c->fsck_ttbr = (c->fsck_ttbr == ~0ull) ? 0 : ~0ull; }   /*  MODELLED: the reader, then its wrapper/parent (next exit(8)) */ if (c->svc_n < 96) { c->svc_nr[c->svc_n] = (uint32_t)c->x[16]; c->svc_pc[c->svc_n] = ret_pc; } c->svl_nr[c->svc_n & 4095] = (uint32_t)c->x[16]; c->svl_pc[c->svc_n & 4095] = ret_pc; c->svl_x0[c->svc_n & 4095] = c->x[0]; c->svl_x1[c->svc_n & 4095] = c->x[1]; c->svl_x2[c->svc_n & 4095] = c->x[2]; c->svl_x3[c->svc_n & 4095] = c->x[3]; c->svl_ret[c->svc_n & 4095] = ~0ull - 1; c->svl_ttbr[c->svc_n & 4095] = c->ttbr0_el1; c->svc_pend = c->svc_n + 1; if (((int)c->x[16] == 4 || (int)c->x[16] == 397) && (c->x[0] == 1 || c->x[0] == 2) && c->x[2] > 0) { unsigned wi = c->wr_n++ & 511; uint64_t nb = c->x[2] > 128 ? 128 : c->x[2]; unsigned k = 0; for (uint64_t o = 0; o < nb; o += 8) { uint64_t w; if (!peek64(c, c->x[1] + o, &w)) break; for (int q = 0; q < 8 && o + q < nb; q++) c->wr_txt[wi][k++] = (char)(w >> (8 * q)); } c->wr_txt[wi][k] = 0; c->wr_ttbr[wi] = c->ttbr0_el1; c->wr_fd[wi] = (unsigned)c->x[0]; }   /* what user processes write to the console */
+        c->svc_pend = c->svc_n + 1; { unsigned si = c->svc_n & 4095; for (int q = 0; q < 12; q++) c->svl_str[si][q] = 0; int sn = (int)c->x[16]; uint64_t pa0 = (sn == 244 || sn == 397 || sn == 4) ? c->x[1] : (sn == 59) ? c->x[0] : c->x[0]; if (sn == 5 || sn == 338 || sn == 189 || sn == 244 || sn == 59 || sn == -31 || ((sn == 397 || sn == 4) && c->x[0] >= 1 && c->x[0] <= 3)) for (int q = 0; q < 12; q++) { uint64_t w; if (!peek64(c, pa0 + 8u * (uint64_t)q, &w)) break; c->svl_str[si][q] = w; } if ((sn == 397 || sn == 4) && c->x[0] >= 1 && c->x[0] <= 3 && c->gw_n < 3000 && c->svl_str[si][0]) { char pb[97]; memcpy(pb, c->svl_str[si], 96); pb[96] = 0; for (int z = 0; z < 96; z++) if (pb[z] && (pb[z] < 32 || pb[z] > 126)) pb[z] = '?'; if (strlen(pb) > 3 && !strstr(pb, "launchd")) { c->gw_n++; fprintf(stderr, "[gw] %s\n", pb); } } } c->svc_n++; }   /* 96-byte paths, + posix_spawn(244, path in x1) / execve(59) */
         if ((esr >> 26) == 0x20 || (esr >> 26) == 0x24) { unsigned q = c->el0l_n++ & 7; c->el0l[q].esr = esr; c->el0l[q].elr = ret_pc; c->el0l[q].far = c->far_el1; c->el0l[q].steps = c->steps; c->el0l[q].x0 = c->x[0]; c->el0l[q].x1 = c->x[1]; c->el0l[q].sp0 = c->sp; c->el0l[q].ttbr = c->ttbr0_el1; }
-        if ((esr >> 26) == 0x24 && c->cov_len) { if (!c->ex_seen) c->ex_seen = (uint8_t *)calloc(c->cov_len / 32 + 1, 1); else memset(c->ex_seen, 0, c->cov_len / 32 + 1); c->ex_n = 0; c->ex_far = c->far_el1; c->ex_thr = c->tpidr_el1; c->ex_ri = 0; }   /* 0.4.397: new fault excursion: forget the first-call set */
+        if ((esr >> 26) == 0x24 && c->cov_len) { if (!c->ex_seen) c->ex_seen = (uint8_t *)calloc(c->cov_len / 32 + 1, 1); else memset(c->ex_seen, 0, c->cov_len / 32 + 1); c->ex_n = 0; c->ex_far = c->far_el1; c->ex_thr = c->tpidr_el1; c->ex_ri = 0; }   /* new fault excursion: forget the first-call set */
         if ((esr >> 26) == 0x20 || (esr >> 26) == 0x24) { c->el0_last_ttbr = c->ttbr0_el1; memcpy(c->el0r.x, c->x, sizeof c->el0r.x); c->el0r.codeva = (ret_pc & ~15ull) - 16; c->el0r.tp0 = c->tpidr_el0; c->el0r.tp1 = c->tpidr_el1; c->el0r.tpro = c->tpidrro_el0; c->el0r.sp = c->sp; c->el0r.frn = 0; { uint64_t fp = c->x[29]; while (c->el0r.frn < 12 && fp) { uint64_t nfp, lr; if (!peek64(c, fp, &nfp) || !peek64(c, fp + 8, &lr)) break; c->el0r.fr[c->el0r.frn][0] = fp; c->el0r.fr[c->el0r.frn][1] = lr; c->el0r.frn++; if (nfp <= fp) break; fp = nfp; } } for (int q = 0; q < 24; q++) if (!peek64(c, c->sp + 8u * (uint64_t)q, &c->el0r.stk[q])) c->el0r.stk[q] = 0xdead; c->el0r.ok = 1; for (int q = 0; q < 8; q++) if (!peek64(c, c->el0r.codeva + 8u * (uint64_t)q, &c->el0r.code[q])) { c->el0r.ok = 0; break; } }
         if (((esr >> 26) == 0x20 || (esr >> 26) == 0x24) && c->exc_el0_n < 12) { unsigned q = c->exc_el0_n++; c->exc_el0[q].esr = esr; c->exc_el0[q].elr = ret_pc; c->exc_el0[q].far = c->far_el1; c->exc_el0[q].steps = c->steps; c->exc_el0[q].x0 = c->x[0]; c->exc_el0[q].x1 = c->x[1]; c->exc_el0[q].sp0 = c->sp; }
-        { unsigned q = c->exc_ring_n++ & 7; c->exc_ring[q].esr = kind == 0 ? esr : 0; c->exc_ring[q].elr = ret_pc; c->exc_ring[q].far = c->far_el1; c->exc_ring[q].steps = c->steps; c->exc_ring[q].lr = c->x[30]; { uint64_t fp = c->x[29]; for (int k = 0; k < 6; k++) { uint64_t nl = 0, nf = 0; c->exc_ring[q].bt[k] = 0; if (!fp || (fp & 7) || rt_rd(c, fp + 8, &nl) || rt_rd(c, fp, &nf)) break; c->exc_ring[q].bt[k] = nl; fp = nf; } } }   /* 0.4.773: last 8 exceptions (+ FP chain) */
+        { unsigned q = c->exc_ring_n++ & 7; c->exc_ring[q].esr = kind == 0 ? esr : 0; c->exc_ring[q].elr = ret_pc; c->exc_ring[q].far = c->far_el1; c->exc_ring[q].steps = c->steps; c->exc_ring[q].lr = c->x[30]; { uint64_t fp = c->x[29]; for (int k = 0; k < 6; k++) { uint64_t nl = 0, nf = 0; c->exc_ring[q].bt[k] = 0; if (!fp || (fp & 7) || rt_rd(c, fp + 8, &nl) || rt_rd(c, fp, &nf)) break; c->exc_ring[q].bt[k] = nl; fp = nf; } } }   /* last 8 exceptions (+ FP chain) */
         if (c->exc_first_n < 8) {
             int k = c->exc_first_n++;
-            if (!c->exc0_valid && (esr >> 26) == 0x00) {   /* 0.4.355: capture the first EC=0 (undefined-instruction) exception = the kernel's panic trap (earlier: the first exception that is not a kernel-VA translation fault) */  c->exc0_k = k; memcpy(c->exc0_x, c->x, sizeof c->exc0_x); c->exc0_sp = c->sp; c->exc0_valid = true; for (int r = 0; r < 8; r++) { c->exc0_qok[r] = 0; if (c->x[r] >= 0xffffffe000000000ull && !(c->x[r] & 7)) { int ok = 1; for (int q = 0; q < 16; q++) if (!peek64(c, c->x[r] + 8u * (uint64_t)q, &c->exc0_q[r][q])) { ok = 0; break; } c->exc0_qok[r] = (uint8_t)ok; } } { unsigned na = c->acc_i < A64_ACC_HIST ? c->acc_i : A64_ACC_HIST; c->exc0_acc_n = na; for (unsigned q = 0; q < na; q++) c->exc0_acc[q] = c->acc[(c->acc_i - na + q) % A64_ACC_HIST]; } { uint64_t fp = c->x[29]; c->exc0_chain_n = 0; while (c->exc0_chain_n < 8 && fp) { uint64_t nfp, lr; if (!peek64(c, fp, &nfp) || !peek64(c, fp + 8, &lr)) break; c->exc0_chain[c->exc0_chain_n][0] = fp; c->exc0_chain[c->exc0_chain_n][1] = lr; c->exc0_chain_n++; if (nfp <= fp) break; fp = nfp; } } { unsigned n = c->pc_hist_i < 48 ? c->pc_hist_i : 48; c->exc0_pcn = n; for (unsigned q = 0; q < n; q++) c->exc0_pc[q] = c->pc_hist[(c->pc_hist_i - n + q) % A64_PC_HIST]; } }
+            if (!c->exc0_valid && (esr >> 26) == 0x00) {   /* capture the first EC=0 (undefined-instruction) exception = the kernel's panic trap (earlier: the first exception that is not a kernel-VA translation fault) */  c->exc0_k = k; memcpy(c->exc0_x, c->x, sizeof c->exc0_x); c->exc0_sp = c->sp; c->exc0_valid = true; for (int r = 0; r < 8; r++) { c->exc0_qok[r] = 0; if (c->x[r] >= 0xffffffe000000000ull && !(c->x[r] & 7)) { int ok = 1; for (int q = 0; q < 16; q++) if (!peek64(c, c->x[r] + 8u * (uint64_t)q, &c->exc0_q[r][q])) { ok = 0; break; } c->exc0_qok[r] = (uint8_t)ok; } } { unsigned na = c->acc_i < A64_ACC_HIST ? c->acc_i : A64_ACC_HIST; c->exc0_acc_n = na; for (unsigned q = 0; q < na; q++) c->exc0_acc[q] = c->acc[(c->acc_i - na + q) % A64_ACC_HIST]; } { uint64_t fp = c->x[29]; c->exc0_chain_n = 0; while (c->exc0_chain_n < 8 && fp) { uint64_t nfp, lr; if (!peek64(c, fp, &nfp) || !peek64(c, fp + 8, &lr)) break; c->exc0_chain[c->exc0_chain_n][0] = fp; c->exc0_chain[c->exc0_chain_n][1] = lr; c->exc0_chain_n++; if (nfp <= fp) break; fp = nfp; } } { unsigned n = c->pc_hist_i < 48 ? c->pc_hist_i : 48; c->exc0_pcn = n; for (unsigned q = 0; q < n; q++) c->exc0_pc[q] = c->pc_hist[(c->pc_hist_i - n + q) % A64_PC_HIST]; } }
             c->exc_first[k].esr = kind == 0 ? esr : 0; c->exc_first[k].kind = kind; c->exc_first[k].elr = ret_pc; c->exc_first[k].far = c->far_el1; c->exc_first[k].steps = c->steps;
         }
         if (c->steps - c->exc_last_step < 400) c->exc_burst++; else c->exc_burst = 0;
         c->exc_last_step = c->steps;
         if (c->exc_burst >= 6) {
-            char m[300];
+            char m[640];
             snprintf(m, sizeof m, "exception storm: 6 exceptions in a row, each within 400 instructions of the previous one (last ESR=0x%x ELR=0x%llx FAR=0x%llx, sp=0x%llx). Cause of the first exception: %s",
                      esr, (unsigned long long)ret_pc, (unsigned long long)c->far_el1, (unsigned long long)c->sp, c->trap_note[0] ? c->trap_note : "see 'first exceptions' below");
             return fatal(c, m, esr);
@@ -201,7 +201,7 @@ __attribute__((noinline)) static int walk(A64 *c, uint64_t va, uint64_t *pa, boo
             if (!((tcr >> 39) & 1)) return 0x08 | lvl;
             if (update) { d |= 1ull << 10; memcpy(p, &d, 8); }
         }
-        if (ro) *ro = (uint8_t)(((d >> 7) & 1) | (lvl << 1));   /* AP[2]: read-only (0.4.394) */
+        if (ro) *ro = (uint8_t)(((d >> 7) & 1) | (lvl << 1));   /* AP[2]: read-only () */
         uint64_t oa = d & 0x0000FFFFFFFFFFFFull & ~((1ull << shift) - 1);
         *pa = oa | (va & ((1ull << shift) - 1));
         return -1;
@@ -209,7 +209,7 @@ __attribute__((noinline)) static int walk(A64 *c, uint64_t va, uint64_t *pa, boo
     return 0x04;
 }
 
-/* a page now holds compiled blocks: no native store may take the fast path into it (0.4.760) */
+/* a page now holds compiled blocks: no native store may take the fast path into it () */
 static void tlb_hw_drop(A64 *c, const uint8_t *page) {
     for (unsigned i = 0; i < 256; i++) {
         if (!c->tlb_hw[i] || !(c->tlb_tag[i] >> 63)) continue;
@@ -231,7 +231,7 @@ static int xlate(A64 *c, uint64_t va, uint64_t *pa) {
     c->last_ro = ro; c->tlb_ro[slot] = ro;
     c->tlb_tag[slot] = tag; c->tlb_pa[slot] = out & ~0xFFFull;
     c->tlb_hd[slot] = c->tlb_hw[slot] = 0;
-    { const uint64_t pg = out & ~0xFFFull;   /* 0.4.760: native fast path = one tag compare and one add */
+    { const uint64_t pg = out & ~0xFFFull;   /* native fast path = one tag compare and one add */
       if (!c->mw_any && c->size >= 0x1000 && pg >= c->base && pg - c->base <= c->size - 0x1000) {
           const uint64_t hd = (uint64_t)(uintptr_t)(c->mem + (pg - c->base)) - (v & ~0xFFFull);
           if (hd) { c->tlb_hd[slot] = hd; if (!((ro & 1) && !((va >> 55) & 1)) && !(c->jit_cp && c->jit_cp[(pg - c->base) >> 12])) c->tlb_hw[slot] = hd; }
@@ -284,7 +284,7 @@ static uint8_t *ptr(A64 *c, uint64_t a, uint64_t n) {
     return c->mem + o;
 }
 
-/* 0.4.79 diagnostic: DeviceTree-property-name probe. Names are compared by FNV-1a hash (collisions are practically irrelevant for a diagnostic). */
+/* DeviceTree-property-name probe. Names are compared by FNV-1a hash (collisions are practically irrelevant for a diagnostic). */
 static uint32_t nm_fnv(const char *s) { uint32_t h = 2166136261u; while (*s) { h ^= (uint8_t)*s++; h *= 16777619u; } return h ? h : 1; }
 void a64_nm_add_dt_name(A64 *c, const char *name) {
     uint32_t h = nm_fnv(name); unsigned k = h & 16383;
@@ -296,7 +296,7 @@ static void nm_probe(A64 *c, uint64_t va, uint64_t pc) {
     if (MMU_ON(c) && (va >> 40) != 0xffffffull) return;   /* kernel virtual addresses only (physical when the MMU is off) */
     int inimg = c->cov && va - c->cov_base < c->cov_len;
     if (inimg) { unsigned k = (unsigned)((va >> 2) & 4095); for (unsigned t = 0; t < 4096; t++, k = (k + 1) & 4095) { if (c->nm_seenp[k] == va) return; if (!c->nm_seenp[k]) { c->nm_seenp[k] = va; break; } } }
-    if (!inimg) return;   /* 0.4.80: only literal strings of the kernel image; copies on the stack/heap were all memcpy noise in log 0.4.79 */
+    if (!inimg) return;   /* only literal strings of the kernel image; copies on the stack/heap were all memcpy noise in log  */
     uint64_t pa; if (a64_virt_to_phys(c, va, &pa)) return;
     uint64_t room = 4096 - (pa & 0xfff); if (room > 47) room = 47;
     uint8_t *p = ptr(c, pa, room); if (!p) return;
@@ -360,7 +360,7 @@ static inline void jst(uint8_t *p, unsigned sz, uint64_t v) {
     switch (sz) { case 0: *p = (uint8_t)v; break; case 1: { uint16_t x = (uint16_t)v; memcpy(p, &x, 2); break; } case 2: { uint32_t x = (uint32_t)v; memcpy(p, &x, 4); break; } default: memcpy(p, &v, 8); break; }
 }
 
-/* 0.4.720: a guest store into a RAM page that holds compiled blocks bumps that page's version (its blocks are re-validated against memory at their next entry). Returns 1 if the page held code. */
+/* a guest store into a RAM page that holds compiled blocks bumps that page's version (its blocks are re-validated against memory at their next entry). Returns 1 if the page held code. */
 static inline int jit_store_chk(A64 *c, const uint8_t *p, unsigned n) {
     if (__builtin_expect(c->jit_cp != NULL, 0)) {
         size_t a = (size_t)(p - c->mem) >> 12, z = (size_t)(p + n - 1 - c->mem) >> 12;
@@ -390,7 +390,8 @@ static int ld(A64 *c, uint64_t a, int sz, uint64_t *out) {
     uint8_t *p = ptr(c, a, 1u << sz);
     if (p) {
         uint64_t v = jld(p, (unsigned)sz);   /* host is little-endian */
-        if (__builtin_expect(c->mw_any, 0)) watch_rec(c, a, sz, v, 0); acc_rec(c, va, sz, v, 0);
+        if (__builtin_expect(c->mw_any, 0)) watch_rec(c, a, sz, v, 0);
+        acc_rec(c, va, sz, v, 0);
         *out = v;
         return 0;
     }
@@ -415,7 +416,7 @@ static int st(A64 *c, uint64_t a, int sz, uint64_t v) {
         }
         int f = xlate(c, a, &a);
         if (f >= 0) return abort_data(c, va, true, (unsigned)f);
-        /* 0.4.394 MODELLED: stage-1 write permission for user-half (TTBR0) pages. AP[2]=1 means read-only; XNU maps copy-on-write pages that way and relies on the permission fault to copy the page. Kernel-half pages are not checked (Apple APRR re-meaning, not modelled). */
+        /*  MODELLED: stage-1 write permission for user-half (TTBR0) pages. AP[2]=1 means read-only; XNU maps copy-on-write pages that way and relies on the permission fault to copy the page. Kernel-half pages are not checked (Apple APRR re-meaning, not modelled). */
         if ((c->last_ro & 1) && !((va >> 55) & 1)) { c->ro_faults++; return abort_data(c, va, true, 0x0C | (c->last_ro >> 1)); }
     }
     uint8_t *p = ptr(c, a, 1u << sz);
@@ -745,12 +746,12 @@ static int exec_excl(A64 *c, uint32_t i) {
 
 #include "simd.inc"
 
-static int wp_rd(A64 *c, uint64_t a, uint64_t *out) {   /* 0.4.444 diagnostic read: no abort side effects */
+static int wp_rd(A64 *c, uint64_t a, uint64_t *out) {   /* read: no abort side effects */
     if (a < 0xffffffe000000000ull) return -1;
     uint64_t pa; if (MMU_ON(c)) { int f = xlate(c, a, &pa); if (f >= 0) return -1; } else pa = a;
     uint8_t *p = ptr(c, pa, 8); if (!p) return -1; memcpy(out, p, 8); return 0;
 }
-static int rt_rd(A64 *c, uint64_t a, uint64_t *out) {   /* 0.4.634 retry-hook read of one aligned qword, no abort side effects (any address) */
+static int rt_rd(A64 *c, uint64_t a, uint64_t *out) {   /*  retry-hook read of one aligned qword, no abort side effects (any address) */
     uint64_t pa; if (MMU_ON(c)) { int f = xlate(c, a, &pa); if (f >= 0) return -1; } else pa = a;
     uint8_t *p = ptr(c, pa, 8); if (!p) return -1; memcpy(out, p, 8); return 0;
 }
@@ -910,7 +911,7 @@ static int exec_sys(A64 *c, uint32_t i, uint64_t *next) {
             c->at_n++; c->at_va = va; c->at_par = c->par_el1;
             return 0;
         }
-        if (c->mode == A64_MODE_SYSTEM && sop1 == 3 && scrn == 7 && scrm == 4 && sop2 == 1) {   /* DC ZVA: zero the 64-byte block containing Xt (before 0.4.26 this was a NOP, which left kalloc'd tables dirty) */
+        if (c->mode == A64_MODE_SYSTEM && sop1 == 3 && scrn == 7 && scrm == 4 && sop2 == 1) {   /* DC ZVA: zero the 64-byte block containing Xt (before  this was a NOP, which left kalloc'd tables dirty) */
             uint64_t a = R(c, rt, false) & ~63ull;
             for (unsigned k = 0; k < 64; k += 8) { int r = st(c, a + k, 3, 0); if (r) return r; }
             return 0;
@@ -1090,8 +1091,8 @@ static int exec(A64 *c, uint32_t i, uint64_t *next) {
                 c->daif = (s >> 6) & 0xF;
                 c->pan = (s >> 22) & 1;
                 c->excl_valid = false;
-                if (el == 0 && c->ex_seen && c->tpidr_el1 == c->ex_thr) { memcpy(c->ex_sr, c->ex_rt, sizeof c->ex_sr); c->ex_sri = c->ex_ri; c->ex_sret = c->elr_el1; c->ex_sx0 = c->x[0]; c->ex_sn++; }   /* 0.4.405: ring of the last return to EL0 */
-                if (el == 0 && c->svc_pend) { c->svl_ret[(c->svc_pend - 1) & 4095] = c->x[0]; { uint64_t av = 0; c->svl_aux[(c->svc_pend - 1) & 4095] = peek64(c, c->svl_x1[(c->svc_pend - 1) & 4095], &av) ? av : 0xdeadull; } { unsigned dsi = (c->svc_pend - 1) & 4095; if (c->svl_str[dsi][0] == 0x7369642f7665642full && (c->svl_str[dsi][1] & 0xffffffull) == 0x306bull) { c->dk_n++; c->dk_last_ret = c->x[0]; c->dk_last_nr = c->svl_nr[dsi]; c->dk_hist[c->x[0] < 7 ? c->x[0] : 7]++; if (c->dk_n == 1) c->dk_first_step = c->steps; c->dk_last_step = c->steps; } } c->svc_pend = 0; }   /* 0.4.702 counts every syscall on the path /dev/disk0 (return values) */   /* 0.4.384 diagnostic: x0 at the return to user mode after an SVC */
+                if (el == 0 && c->ex_seen && c->tpidr_el1 == c->ex_thr) { memcpy(c->ex_sr, c->ex_rt, sizeof c->ex_sr); c->ex_sri = c->ex_ri; c->ex_sret = c->elr_el1; c->ex_sx0 = c->x[0]; c->ex_sn++; }   /* ring of the last return to EL0 */
+                if (el == 0 && c->svc_pend) { c->svl_ret[(c->svc_pend - 1) & 4095] = c->x[0]; { uint64_t av = 0; c->svl_aux[(c->svc_pend - 1) & 4095] = peek64(c, c->svl_x1[(c->svc_pend - 1) & 4095], &av) ? av : 0xdeadull; } { unsigned dsi = (c->svc_pend - 1) & 4095; if (c->svl_str[dsi][0] == 0x7369642f7665642full && (c->svl_str[dsi][1] & 0xffffffull) == 0x306bull) { c->dk_n++; c->dk_last_ret = c->x[0]; c->dk_last_nr = c->svl_nr[dsi]; c->dk_hist[c->x[0] < 7 ? c->x[0] : 7]++; if (c->dk_n == 1) c->dk_first_step = c->steps; c->dk_last_step = c->steps; } } c->svc_pend = 0; }   /*  counts every syscall on the path /dev/disk0 (return values) */   /* x0 at the return to user mode after an SVC */
                 *next = c->elr_el1;
                 return 0;
             }
@@ -1261,9 +1262,9 @@ static int exec(A64 *c, uint32_t i, uint64_t *next) {
     }
 }
 
-/* 0.4.688: rarely-armed diagnostic hooks moved out of the hot path of step(): they run only when pc hits a registered address (bloom filter) or a data-dependent hook is active. Behaviour unchanged. Returns 1 when the step was consumed (jmp hook). */
+/* rarely-armed diagnostic hooks moved out of the hot path of step(): they run only when pc hits a registered address (bloom filter) or a data-dependent hook is active. Behaviour unchanged. Returns 1 when the step was consumed (jmp hook). */
 /* ---------------------------------------------------------------------------------------------------------------------------------
- * 0.4.752 HLE of the XNU video-console glyph painter (osfmk/console/video_console.c, 32 bpp, pre-rendered font, no attributes).
+ *  HLE of the XNU video-console glyph painter (osfmk/console/video_console.c, 32 bpp, pre-rendered font, no attributes).
  * It is the hottest kernel code of the boot (about 28% of all steps: 16 rows x 8 pixels of "if glyph pixel: foreground else background" with
  * an optional skip of pixels equal to the previous glyph). The replacement is a C transliteration of the exact path through the compiled
  * function (every register, flag, store and the step count are the ones the interpreter would produce); it runs only when
@@ -1272,7 +1273,7 @@ static int exec(A64 *c, uint32_t i, uint64_t *next) {
  *  - every page it touches is plain RAM, mapped, and (for stores) writable, and the framebuffer rows do not overlap what is read,
  *  - no timer interrupt would fire inside the replaced instructions (the same rule the block cache uses).
  * Anything else declines and the instructions are interpreted as before. */
-volatile int a64_phase; unsigned a64_jit_wraps; uint32_t *a64_ihist; uint32_t a64_iw[4096], a64_iwex[4096]; uint32_t a64_iw0[4096], a64_iw0ex[4096]; uint64_t a64_xt[16], a64_iel[2], a64_jr[2][12], a64_e0pg[4096][2];   /* 0.4.758 XN_ISAMPLE: steps by EL, jit_try decline reasons by EL, EL0 pages */ /* 0.4.754 XN_PHASE sampler: 0 outside a64_run, 1 block dispatch, 2 native code, 3 interpreter, 4 compile, 5 HLE */
+volatile int a64_phase; unsigned a64_jit_wraps; uint32_t *a64_ihist; uint32_t a64_iw[4096], a64_iwex[4096]; uint32_t a64_iw0[4096], a64_iw0ex[4096]; uint64_t a64_xt[16], a64_iel[2], a64_jr[2][12], a64_e0pg[4096][2];   /*  XN_ISAMPLE: steps by EL, jit_try decline reasons by EL, EL0 pages */ /*  XN_PHASE sampler: 0 outside a64_run, 1 block dispatch, 2 native code, 3 interpreter, 4 compile, 5 HLE */
 #define HLE_WORDS 635u
 #define HLE_HASH 0x1dd27b9e71c22ae3ull
 static int hle_rd32(A64 *c, uint64_t va, uint32_t *w) {
@@ -1317,12 +1318,15 @@ static int hle_paint32(A64 *c) {
     uint64_t t; uint32_t depth, rb, gsz; uint64_t fbase, g1;
     if (c->x[3] & 0xffffffffull) return 0;   /* attributes: the cursor / inverse paths are not replaced */
     if (!hle_pages_ok(c, V + 8, 12, 0)) return 0;
-    if (ld(c, V + 8, 2, &t)) return 0; depth = (uint32_t)t; if (depth != 32) return 0;
-    if (ld(c, V + 12, 2, &t)) return 0; rb = (uint32_t)t;
+    if (ld(c, V + 8, 2, &t)) return 0;
+    depth = (uint32_t)t; if (depth != 32) return 0;
+    if (ld(c, V + 12, 2, &t)) return 0;
+    rb = (uint32_t)t;
     if (ld(c, V + 16, 3, &fbase)) return 0;
     if (!hle_pages_ok(c, c->hle_k[1], 8, 0) || !hle_pages_ok(c, c->hle_k[2], 4, 0)) return 0;
     if (ld(c, c->hle_k[1], 3, &g1) || !g1) return 0;
-    if (ld(c, c->hle_k[2], 2, &t)) return 0; gsz = (uint32_t)t;
+    if (ld(c, c->hle_k[2], 2, &t)) return 0;
+    gsz = (uint32_t)t;
     const uint32_t w0 = (uint32_t)c->x[0], w1 = (uint32_t)c->x[1], w2 = (uint32_t)c->x[2], w4 = (uint32_t)c->x[4], w5 = (uint32_t)c->x[5];
     const uint64_t x9 = g1 + (uint64_t)(int64_t)(int32_t)(gsz * w2);
     uint64_t x12 = g1 + (uint64_t)(int64_t)(int32_t)(gsz * w4);
@@ -1388,7 +1392,7 @@ static int hle_try(A64 *c) {
     return r;
 }
 /* ---------------------------------------------------------------------------------------------------------------------------------
- * 0.4.761 HLE of the XNU SHA-256 block function (ARMv8 crypto extension, entry sha_pc = 0xfffffff0081d6460, K table 0x100 bytes before it):
+ *  HLE of the XNU SHA-256 block function (ARMv8 crypto extension, entry sha_pc = 0xfffffff0081d6460, K table 0x100 bytes before it):
  * x0 = state (8 words), x1 = number of 64-byte blocks (>= 1), x2 = data, x3 = K table (code-signature hashing in the kernel). The replacement is exact:
  * the function with its K table (243 words) must hash to the expected value; it saves v0-v7 and v16-v24 in a 272-byte stack frame and restores
  * them, so the only architectural effects are the state words, those 272 bytes of dead stack, x1 = 0, x2 += 64*n, x3 = K + 256, x4 = 0,
@@ -1413,7 +1417,7 @@ static int hle_wrbuf(A64 *c, uint64_t va, const uint8_t *src, uint64_t len) {   
         src += k; va += k; len -= k; }
     return 0;
 }
-/* 0.4.772 MODELLED sparse block store behind the modelled disk0: 4 KiB blocks kept only once written (hash chains), zeros for everything else.
+/*  MODELLED sparse block store behind the modelled disk0: 4 KiB blocks kept only once written (hash chains), zeros for everything else.
  * IOMedia::read/write (new signature: this, client, byteStart, IOMemoryDescriptor*, IOStorageAttributes*, IOStorageCompletion*) are replaced by this HLE:
  * bounds check against the media size ([this+168]) and base ([this+160]); the descriptor's kernel-virtual ranges (count [d+104], array [d+96], 16-byte {addr,len}, total length [d+80])
  * are filled from / copied into the store; then completion->action(target, parameter, 0, bytes) is called (re-entering this hook as the return address) and the call returns 0. */
@@ -1431,7 +1435,7 @@ static void ds_rw_raw(A64 *c, uint64_t off, uint8_t *buf, uint64_t len, int wr) 
         else { DsBlk *b = ds_find(c, lba, 0); if (b) memcpy(buf, b->d + o, k); else if (c->dsk_read && c->dsk_read(c->dsk, off, buf, k) == 0) {} else memset(buf, 0, k); }
         off += k; buf += k; len -= k; }
 }
-/* 0.4.799 MODELLED: the IPSW's rootfs DMG has an EFI partition as GPT entry 1 and the APFS container as entry 2 (disk0s2), but a real iPhone has the APFS container as disk0s1
+/*  MODELLED: the IPSW's rootfs DMG has an EFI partition as GPT entry 1 and the APFS container as entry 2 (disk0s2), but a real iPhone has the APFS container as disk0s1
    and launchd's "fsck-safe" boot task checks /dev/rdisk0s1 (here: the FAT/EFI partition -> "Boot task failed: fsck-safe"). The GPT the kernel's partition scheme reads is presented with entry 1
    removed (APFS moves up to slot 1, the entry table CRC and the header CRC are recomputed); nothing else on the disk changes. Off with XN_NOGPTSWAP=1 (then boot-args use rd=disk0s2s1). */
 static uint32_t gpt_crc32(const uint8_t *p, size_t n) { uint32_t c = 0xFFFFFFFFu; for (size_t i = 0; i < n; i++) { c ^= p[i]; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); } return ~c; }
@@ -1465,7 +1469,7 @@ static void ds_rw(A64 *c, uint64_t off, uint8_t *buf, uint64_t len, int wr) {
 }
 /* returns 1 when the hook consumed the step (pc/regs set) */
 
-/* 0.4.792 diagnostic ORACLE: once the code-signature blob of the dyld shared cache has been delivered (a >1 MiB read starting with the 0xfade0cc0 magic), every page
+/* ORACLE: once the code-signature blob of the dyld shared cache has been delivered (a >1 MiB read starting with the 0xfade0cc0 magic), every page
    the io HLE delivers afterwards is hashed (SHA-256, 4 KiB) and looked up in that blob's code-slot table: a read whose pages are partly/all absent was delivered wrong. */
 static uint32_t csh_rotr(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
 static void csh_sha256(const uint8_t *m, size_t n, uint8_t out[32]) {
@@ -1497,11 +1501,12 @@ static void csh_init(const uint8_t *b, uint64_t len) {
     fprintf(stderr, "[io-cs] oracle ready: %llu SHA-256 page hashes\n", (unsigned long long)csh_n);
 }
 static void csh_check(const uint8_t *b, uint64_t len, uint64_t start) {
-    if (!csh_tab || !csh_n) return; static int nl; unsigned f = 0, n = 0, zero = 0; char mp[80]; unsigned mpl = 0;
+    if (!csh_tab || !csh_n) return;
+    static int nl; unsigned f = 0, n = 0, zero = 0; char mp[80]; unsigned mpl = 0;
     for (uint64_t o = 0; o + 4096 <= len; o += 4096) { uint8_t h[32]; csh_sha256(b + o, 4096, h); uint64_t key; memcpy(&key, h, 8); int hit = csh_has(key); n++; f += hit; if (mpl < sizeof mp - 1) mp[mpl++] = hit ? '+' : '-'; }
     (void)zero; mp[mpl] = 0; if (nl++ < 600 && f) fprintf(stderr, "[io-cs] start=%llx len=%llx found=%u/%u %s\n", (unsigned long long)start, (unsigned long long)len, f, n, mp);
 }
-/* 0.4.791: does the UPL's own page list (word 7 of the ioGMDData payload) differ from the contiguous run [ppn-cnt+1..ppn]? 1 = yes and the list is fully inside RAM (use it) */
+/* does the UPL's own page list (word 7 of the ioGMDData payload) differ from the contiguous run [ppn-cnt+1..ppn]? 1 = yes and the list is fully inside RAM (use it) */
 static int upl_list_differs(A64 *c, uint64_t d, unsigned cnt, uint64_t ppn) {
     if (cnt < 2) return 0;
     uint64_t od = 0, pl = 0, plist = 0;
@@ -1519,36 +1524,36 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
     c->io_calls++;
     uint64_t med = c->x[0], start = c->x[2], d = c->x[3], comp = c->x[5], size = 0, base = 0, len = 0, rarr = 0, rcnt = 0, w = 0, lr = c->x[30];
     int ok = !rt_rd(c, med + 168, &size) && !rt_rd(c, med + 160, &base) && !rt_rd(c, d + 80, &len) && !rt_rd(c, d + 96, &rarr) && !rt_rd(c, d + 104, &rcnt);
-    { uint64_t vp0 = 0;   /* 0.4.800: an IOSubMemoryDescriptor (vtable 0xfffffff0077eb948: _parent at +96, _start at +104) at offset 0 of the real descriptor: the clamped tail read of fsck_hfs (0x7000 of a 0x8000 buffer) */
+    { uint64_t vp0 = 0;   /* an IOSubMemoryDescriptor (vtable 0xfffffff0077eb948: _parent at +96, _start at +104) at offset 0 of the real descriptor: the clamped tail read of fsck_hfs (0x7000 of a 0x8000 buffer) */
       if (ok && !rt_rd(c, d, &vp0) && vp0 == 0xfffffff0077eb948ull && rcnt == 0 && (rarr >> 36) == 0xffffffeull) { uint64_t par = rarr; ok = !rt_rd(c, par + 96, &rarr) && !rt_rd(c, par + 104, &rcnt); d = par; } }
     if (ok && (len == 0 || len > (16u << 20) || rcnt == 0 || rcnt > 16 || start + len < start || start + len > size)) ok = 0;
     if (ok) { uint64_t done = 0, off = base + start;
-        uint64_t iov = rarr, niov = rcnt, p0 = 0;   /* 0.4.796: a kIOMemoryTypeUIO descriptor (raw device read by fsck_hfs): _ranges points at the caller's uio_t; its iovec array pointer is the first word (inside the uio), the iovec count the second */
+        uint64_t iov = rarr, niov = rcnt, p0 = 0;   /* a kIOMemoryTypeUIO descriptor (raw device read by fsck_hfs): _ranges points at the caller's uio_t; its iovec array pointer is the first word (inside the uio), the iovec count the second */
         if (!rt_rd(c, rarr, &p0) && (p0 >> 48) == 0xffffull && p0 > rarr && p0 < rarr + 0x100 && !rt_rd(c, rarr + 8, &niov) && niov >= 1 && niov <= 16) iov = p0; else niov = rcnt;
         for (uint64_t r = 0; r < niov && done < len && ok; r++) { uint64_t ra = 0, rl = 0; if (rt_rd(c, iov + 16 * r, &ra) || rt_rd(c, iov + 16 * r + 8, &rl)) { ok = 0; break; }
             if (rl > len - done) rl = len - done;
-            if ((ra >> 48) != 0xffffull && (ra >> 48) != 0) { ok = 0; break; }   /* kernel virtual, or (0.4.793) a user VA of the calling thread (fsck_hfs reads /dev/rdisk0s1 into its own buffer; the caller's TTBR0 is live) */
-            if ((ra >> 48) == 0 && !wr) { c->fsck_ttbr = c->ttbr0_el1; int pk = hle_pages_ok(c, ra, rl ? rl : 1, 1); static int nu; if (nu++ < 12) fprintf(stderr, "[io-uio] user ra=%llx rl=%llx resident+writable=%d iov=%llx niov=%llu\n", (unsigned long long)ra, (unsigned long long)rl, pk, (unsigned long long)iov, (unsigned long long)niov); if (!pk) {   /* 0.4.798: the caller's buffer is not wired (demand-zero page of fsck_hfs): raise the data abort the driver's own access would have raised, at the hook entry, so the kernel faults the page in (vm_fault) and the hook runs again */
+            if ((ra >> 48) != 0xffffull && (ra >> 48) != 0) { ok = 0; break; }   /* kernel virtual, or () a user VA of the calling thread (fsck_hfs reads /dev/rdisk0s1 into its own buffer; the caller's TTBR0 is live) */
+            if ((ra >> 48) == 0 && !wr) { c->fsck_ttbr = c->ttbr0_el1; int pk = hle_pages_ok(c, ra, rl ? rl : 1, 1); static int nu; if (nu++ < 12) fprintf(stderr, "[io-uio] user ra=%llx rl=%llx resident+writable=%d iov=%llx niov=%llu\n", (unsigned long long)ra, (unsigned long long)rl, pk, (unsigned long long)iov, (unsigned long long)niov); if (!pk) {   /* the caller's buffer is not wired (demand-zero page of fsck_hfs): raise the data abort the driver's own access would have raised, at the hook entry, so the kernel faults the page in (vm_fault) and the hook runs again */
                 static uint64_t lastf; static int nf; uint64_t fva = ra, fpa = 0; unsigned fsc = 0x07;
                 for (uint64_t q = ra & ~0xfffull; q < ra + (rl ? rl : 1); q += 0x1000) { uint64_t qq = q < ra ? ra : q; if (!MMU_ON(c)) break; if (xlate(c, qq, &fpa) >= 0) { fva = qq; fsc = 0x07; break; } if ((c->last_ro & 1) && !((qq >> 55) & 1)) { fva = qq; fsc = 0x0F; break; } }
                 if (fva == lastf) nf++; else { lastf = fva; nf = 1; }
                 if (nf <= 3) { fprintf(stderr, "[io-uio] page-in fault va=%llx fsc=%x try=%d\n", (unsigned long long)fva, fsc, nf); c->pc = pc; return abort_data(c, fva, true, fsc); }
-                ok = 0; break; } }   /* 0.4.797: never fault inside the HLE */
+                ok = 0; break; } }   /* never fault inside the HLE */
             uint8_t *tmp = malloc(rl ? rl : 1); if (!tmp) { ok = 0; break; }
             if (wr) { if (!hle_rdbuf(c, ra, tmp, rl)) ok = 0; else ds_rw(c, off + done, tmp, rl, 1); }
             else { ds_rw(c, off + done, tmp, rl, 0); if (hle_wrbuf(c, ra, tmp, rl)) ok = 0; }
             free(tmp); done += rl; }
         if (ok && done != len) ok = 0; }
     if (!ok && !wr && rarr == 0 && rcnt == 0 && len && len <= (1u << 24) && !rt_rd(c, med + 168, &size) && start + len <= size) {
-        /* 0.4.780 MODELLED: a UPL-backed IOGeneralMemoryDescriptor (the vnode pager / vn_rdwr into a kernel buffer): no range array; the pages are an upl_page_info list
+        /*  MODELLED: a UPL-backed IOGeneralMemoryDescriptor (the vnode pager / vn_rdwr into a kernel buffer): no range array; the pages are an upl_page_info list
            (8 bytes each, ppnum in the low 32 bits) inside the ioGMDData that sits inline at d+0x138 (pointer at d+288), the first entry 24 bytes into it. ppnum is in
            16 KiB pages (pa = ppn << 14); the kernel reaches RAM through a linear map whose offset is calibrated from the descriptor object itself. */
-        {   /* 0.4.781 MODELLED: the destination of a UPL-backed IOGeneralMemoryDescriptor is the physical run described at d+152 = { ppnum (16 KiB units) << 32 | page count }; the ioGMDData page list is stale/shared. */
+        {   /*  MODELLED: the destination of a UPL-backed IOGeneralMemoryDescriptor is the physical run described at d+152 = { ppnum (16 KiB units) << 32 | page count }; the ioGMDData page list is stale/shared. */
             uint64_t e19 = 0; unsigned cnt = 0;
             if (!rt_rd(c, d + 152, &e19)) { uint64_t ppn = e19 >> 32; cnt = (unsigned)(e19 & 0xffffffffu); uint64_t np2 = (len + 0x3fff) >> 14; uint64_t pa = (cnt ? ppn - (cnt - 1) : ppn) << 14; /* verified by the kernel's own copy-out: the run is [ppn-cnt+1 .. ppn], the data starts at its first page */
                 if (ppn && cnt == np2 && cnt <= 8192 && pa >= 0x800000000ull && pa + len <= 0x900000000ull) { uint8_t *buf = malloc(len); int ldf = upl_list_differs(c, d, cnt, ppn); uint8_t *hp = (buf && cnt <= 64 && !ldf) ? ptr(c, pa, len) : NULL; /* cnt > 64: see the page-list path below */
                     if (hp) { ds_rw(c, base + start, buf, len, 0); csh_check(buf, len, start); memcpy(hp, buf, len); jit_store_chk(c, hp, len); ok = 1; if (c->io_fail < 4 || c->io_calls < 40) fprintf(stderr, "[io-upl3] d=%llx pa=%llx cnt=%u len=%llx first8=%016llx\n", (unsigned long long)d, (unsigned long long)pa, cnt, (unsigned long long)len, (unsigned long long)(*(uint64_t *)buf)); }
-                    if ((cnt > 64 || ldf) && !ok && buf) { /* 0.4.788: a big UPL is scattered: the real upl_page_info list (8 bytes each, ppnum in the low 32 bits, one per 16 KiB page) is
+                    if ((cnt > 64 || ldf) && !ok && buf) { /* a big UPL is scattered: the real upl_page_info list (8 bytes each, ppnum in the low 32 bits, one per 16 KiB page) is
                            pointed at by word 7 of the ioGMDData payload (OSData at d+144, data pointer at +24); its last entry equals the ppn held at d+152 */
                         uint64_t od2 = 0, pl = 0, plist = 0, lastw = 0; int good = !rt_rd(c, d + 144, &od2) && !rt_rd(c, od2 + 24, &pl) && !rt_rd(c, pl + 56, &plist) && (plist >> 36) == 0xffffffeull
                             && !rt_rd(c, plist + 8 * (uint64_t)(cnt - 1), &lastw);
@@ -1557,7 +1562,7 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
                                 uint8_t *pp2 = (ppa >= 0x800000000ull && ppa + 0x4000 <= 0x900000000ull) ? ptr(c, ppa, n2) : NULL; if (!pp2) break; memcpy(pp2, buf + (uint64_t)k2 * 0x4000, n2); jit_store_chk(c, pp2, n2); }
                             if (k2 == cnt) ok = 1;
                             fprintf(stderr, "[io-upl4] d=%llx plist=%llx cnt=%u len=%llx ok=%d first8=%016llx\n", (unsigned long long)d, (unsigned long long)plist, cnt, (unsigned long long)len, ok, (unsigned long long)(*(uint64_t *)buf)); }
-                        if (!good) { /* 0.4.789 diag: list as runs of consecutive ppns, 1100 entries, and where ppn shows up */
+                        if (!good) { /*  diag: list as runs of consecutive ppns, 1100 entries, and where ppn shows up */
                             uint64_t pv = 0, rs = 0; unsigned rl2 = 0, hit = 0xffffffffu; fprintf(stderr, "[io-runs] plist=%llx:", (unsigned long long)plist);
                             for (unsigned k3 = 0; k3 < 1100; k3++) { uint64_t ew = 0; if (rt_rd(c, plist + 8 * (uint64_t)k3, &ew)) break; uint32_t pn = (uint32_t)ew; if (pn == (uint32_t)ppn && hit == 0xffffffffu) hit = k3;
                                 if (rl2 && pn == pv + 1) { pv = pn; rl2++; } else { if (rl2) fprintf(stderr, " %llx+%u", (unsigned long long)rs, rl2); rs = pn; pv = pn; rl2 = 1; } }
@@ -1578,15 +1583,16 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
                     int wf = (pa < 0x800000000ull || pa >= 0x900000000ull) ? -2 : ({ uint8_t *hp = ptr(c, pa, n); hp ? (memcpy(hp, buf + done, n), jit_store_chk(c, hp, n), 0) : -3; }); if (c->io_fail < 4) fprintf(stderr, "[io-upl] k=%u ent=%llx pa=%llx va=%llx wf=%d\n", k, (unsigned long long)ent, (unsigned long long)pa, (unsigned long long)va, wf); if (wf) { u = 0; break; } done += n; }
                 if (u) { uint64_t e19 = 0; if (!rt_rd(c, d + 152, &e19)) { uint64_t pa2 = (e19 >> 32) << 14; uint64_t ent0 = 0; rt_rd(c, gmd + 24, &ent0); if ((e19 >> 32) && pa2 >= 0x800000000ull && pa2 < 0x900000000ull && pa2 != ((ent0 & 0xffffffffull) << 14) && len <= 0x4000) { uint8_t *hp2 = ptr(c, pa2, len); if (hp2) { memcpy(hp2, buf, len); jit_store_chk(c, hp2, len); fprintf(stderr, "[io-upl] also wrote pa=%llx (d+152 page)\n", (unsigned long long)pa2); } } } }
                 if (c->io_fail < 4) { uint64_t q[72], g[16]; for (int k = 0; k < 72; k++) { q[k] = 0; rt_rd(c, d + 8 * k, &q[k]); } for (int z = 0; z < 16; z++) { g[z] = 0; rt_rd(c, gmd + 8 * z, &g[z]); } fprintf(stderr, "[io-updesc] d=%llx:", (unsigned long long)d); for (int k = 0; k < 72; k++) fprintf(stderr, " %llx", (unsigned long long)q[k]); fprintf(stderr, "\n[io-upgmd] gmd=%llx:", (unsigned long long)gmd); for (int z = 0; z < 16; z++) fprintf(stderr, " %llx", (unsigned long long)g[z]); fprintf(stderr, "\n"); }
-                if (c->io_fail < 4) fprintf(stderr, "[io-upl] d=%llx np=%u delta=%llx ok=%d first8=%016llx\n", (unsigned long long)d, np, (unsigned long long)delta, u, (unsigned long long)(*(uint64_t *)buf)); if (c->io_fail < 4) { fprintf(stderr, "[io-upl] hex:"); for (int q = 0; q < 96 && q < (int)len; q++) fprintf(stderr, "%s%02x", (q & 15) ? "" : "\n[io-upl] ", buf[q]); fprintf(stderr, "\n"); } free(buf); }
+                if (c->io_fail < 4) fprintf(stderr, "[io-upl] d=%llx np=%u delta=%llx ok=%d first8=%016llx\n", (unsigned long long)d, np, (unsigned long long)delta, u, (unsigned long long)(*(uint64_t *)buf));
+                if (c->io_fail < 4) { fprintf(stderr, "[io-upl] hex:"); for (int q = 0; q < 96 && q < (int)len; q++) fprintf(stderr, "%s%02x", (q & 15) ? "" : "\n[io-upl] ", buf[q]); fprintf(stderr, "\n"); } free(buf); }
             if (u) ok = 1; } }
         }
-    if (!ok && c->io_fail < 4 && rarr && rcnt) { uint64_t ra = 0, rl = 0, pa = 0; rt_rd(c, rarr, &ra); rt_rd(c, rarr + 8, &rl); int xr = MMU_ON(c) ? xlate(c, ra, &pa) : 0;   /* 0.4.794 diag */
+    if (!ok && c->io_fail < 4 && rarr && rcnt) { uint64_t ra = 0, rl = 0, pa = 0; rt_rd(c, rarr, &ra); rt_rd(c, rarr + 8, &rl); int xr = MMU_ON(c) ? xlate(c, ra, &pa) : 0;   /*  diag */
         fprintf(stderr, "[io-hle] range0 ra=%llx rl=%llx xlate=%d pa=%llx pages_ok=%d wr=%d\n", (unsigned long long)ra, (unsigned long long)rl, xr, (unsigned long long)pa, hle_pages_ok(c, ra, rl ? rl : 1, 1), wr); }
     if (!ok && c->io_fail < 4) fprintf(stderr, "[io-hle] fail med=%llx start=%llx d=%llx size=%llx base=%llx len=%llx rarr=%llx rcnt=%llx comp=%llx\n", (unsigned long long)med, (unsigned long long)start, (unsigned long long)d, (unsigned long long)size, (unsigned long long)base, (unsigned long long)len, (unsigned long long)rarr, (unsigned long long)rcnt, (unsigned long long)comp);
     if (!ok && c->io_fail < 4) { uint64_t q[72]; for (int k = 0; k < 72; k++) { q[k] = 0; rt_rd(c, d + 8 * k, &q[k]); } fprintf(stderr, "[io-desc] d=%llx:", (unsigned long long)d); for (int k = 0; k < 72; k++) fprintf(stderr, " %llx", (unsigned long long)q[k]); fprintf(stderr, "\n"); uint64_t v = 0; for (int k = 0; k < 72; k++) if ((q[k] >> 36) == 0xffffffeull && k > 0) { uint64_t qq[24]; for (int z = 0; z < 24; z++) qq[z] = 0, rt_rd(c, q[k] + 8 * z, &qq[z]); fprintf(stderr, "[io-desc] +%d -> %llx:", k * 8, (unsigned long long)q[k]); for (int z = 0; z < 24; z++) fprintf(stderr, " %llx", (unsigned long long)qq[z]); fprintf(stderr, "\n"); } (void)v; }
     if (!ok) { c->io_fail++;
-        /* 0.4.800: IOStorage::read returns void, the completion is the only answer: returning without calling it left the caller (fsck_hfs reading past the end of the container) waiting forever.
+        /* IOStorage::read returns void, the completion is the only answer: returning without calling it left the caller (fsck_hfs reading past the end of the container) waiting forever.
            Complete with an error (kIOReturnBadArgument for a request beyond the media, kIOReturnError otherwise), exactly what IOMedia::read does for a bad request. */
         uint64_t tgt = 0, act = 0, par = 0; uint64_t st = (size && start + len > size) ? 0xe00002c2ull : 0xe00002bcull;
         if (comp && !rt_rd(c, comp, &tgt) && !rt_rd(c, comp + 8, &act) && !rt_rd(c, comp + 16, &par) && (act >> 32) == 0xfffffff0ull && c->io_n < 8) {
@@ -1654,30 +1660,30 @@ static int sha_try(A64 *c) {
 }
 __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t i) {
     if (__builtin_expect(c->e6_pc != 0, 0) && pc == 0xfffffff007ed1ca8ull) c->e6_arm = 1;   /* armed when load_init_program starts */
-    if (__builtin_expect(c->e6_pc != 0, 0) && c->e6_arm && !c->e6_n && (i & 0xffc00000u) == 0xb9000000u && ((i >> 10) & 0xfff) == 21 && (i & 31) != 31 && ((i >> 5) & 31) != 31 && ((i >> 5) & 31) != 29 && (uint32_t)c->x[i & 31] == 6 && pc >= 0xfffffff007000000ull && pc < 0xfffffff00a800000ull) { c->e6_n = 1; c->e6_lr = c->x[30]; c->e6_x0 = pc; memcpy(c->e6_reg, c->x, sizeof c->e6_reg); for (unsigned hi = 0; hi < 64; hi++) c->e6_hist[hi] = c->pc_hist[(c->pc_hist_i + A64_PC_HIST - 64 + hi) % A64_PC_HIST]; }  /* 0.4.370: first kernel-text 32-bit store of 6 to [xN,#84] (b_error = ENXIO); e6_x0 holds the store pc */
+    if (__builtin_expect(c->e6_pc != 0, 0) && c->e6_arm && !c->e6_n && (i & 0xffc00000u) == 0xb9000000u && ((i >> 10) & 0xfff) == 21 && (i & 31) != 31 && ((i >> 5) & 31) != 31 && ((i >> 5) & 31) != 29 && (uint32_t)c->x[i & 31] == 6 && pc >= 0xfffffff007000000ull && pc < 0xfffffff00a800000ull) { c->e6_n = 1; c->e6_lr = c->x[30]; c->e6_x0 = pc; memcpy(c->e6_reg, c->x, sizeof c->e6_reg); for (unsigned hi = 0; hi < 64; hi++) c->e6_hist[hi] = c->pc_hist[(c->pc_hist_i + A64_PC_HIST - 64 + hi) % A64_PC_HIST]; }  /* first kernel-text 32-bit store of 6 to [xN,#84] (b_error = ENXIO); e6_x0 holds the store pc */
     if (__builtin_expect(c->cap_pc != 0, 0) && pc == c->cap_pc && !c->cap_n) { c->cap_n = 1; for (int ci = 0; ci < 4; ci++) c->cap_x[ci] = c->x[ci]; for (unsigned hi = 0; hi < 512; hi++) { c->ret_snap_pc[hi] = c->ret_pc[(c->ret_i + hi) & 511]; c->ret_snap_x0[hi] = c->ret_x0[(c->ret_i + hi) & 511]; } for (unsigned hi = 0; hi < A64_PC_HIST; hi++) c->cap_hist[hi] = c->pc_hist[(c->pc_hist_i + hi) % A64_PC_HIST]; }
-    if (__builtin_expect(c->hk_pc != 0, 0) && pc == c->hk_pc && c->x[19] >= 0x1000) { c->hk_n++; (void)st(c, c->x[19] + 0x10b, 1, 1); (void)st(c, c->x[19] + 0x10c, 1, 0); }   /* 0.4.354 MODELLED hook */
-    if (__builtin_expect(c->wp_pc != 0, 0) && pc == c->wp_pc && !c->wp_pm_x0 && (c->x[30] & 0xfffffffffull) == 0x814a9f0ull) c->wp_pm_x0 = c->x[0];   /* 0.4.463 */
-    if (__builtin_expect(c->fp_pc != 0, 0) && pc == 0xfffffff00814a8c0ull && c->fn_n < 200) { unsigned k = c->fn_n++; c->fn_s[k][0] = 0; if (!wp_str(c, c->x[0], c->fn_s[k], 32)) snprintf(c->fn_s[k], 32, "?"); else { size_t l = strlen(c->fn_s[k]); if (l + 8 < 40) snprintf(c->fn_s[k] + l, 40 - l, "@%x", ({ uint64_t sl = 0; wp_rd(c, c->x[29] + 8, &sl); (unsigned)(sl & 0xfffffu); })); } }   /* 0.4.515 +lr; 0.4.512 diagnostic only */
-    if (__builtin_expect(c->fp_pc != 0, 0) && pc == 0xfffffff00814a7a0ull && c->fq_n < 16 && (c->x[30] & 0xfffffffffull) >= 0x82c0000ull && (c->x[30] & 0xfffffffffull) < 0x8330000ull) { unsigned k = c->fq_n++; c->fq_x0[k] = c->x[0]; c->fq_x1[k] = c->x[1]; c->fq_x2[k] = c->x[2]; c->fq_lr[k] = c->x[30]; c->fq_s[k][0] = 0; { size_t nn = 0; for (unsigned off = 0; off < 0x400 && nn < 100; off += 8) { uint64_t w, sp; char t[24]; if (wp_rd(c, c->x[0] + off, &w) || w < 0xffffffe000000000ull || wp_rd(c, w + 0x10, &sp) || sp < 0xffffffe000000000ull) continue; if (wp_str(c, sp, t, sizeof t)) nn += (size_t)snprintf(c->fq_s[k] + nn, sizeof c->fq_s[k] - nn, "%x=%s ", off, t); } } }   /* 0.4.510 diagnostic only: A7IOP-zone callers of publishFunctionParent(nub, RTBuddy); fq_s = role of x1 */
-    if (__builtin_expect(c->fp_pc != 0, 0) && pc == c->fp_pc && c->fp_n < 6 && (c->x[30] & 0xfffffffffull) == 0x8178864ull) { unsigned k = c->fp_n++; c->fp_x0[k] = c->x[0]; c->fp_x1[k] = c->x[1]; c->fp_lr[k] = c->x[30]; c->fp_s[k][0] = 0; if (!wp_str(c, c->x[1], c->fp_s[k], 48)) c->fp_s[k][0] = 0; }   /* 0.4.467 diagnostic only */
-    if (__builtin_expect(c->wp2_pc != 0, 0) && pc == c->wp2_pc && c->wp2_n < 8) { unsigned k = c->wp2_n++; c->wp2_x0[k] = c->x[0]; c->wp2_x19[k] = c->x[19]; c->wp2_x22[k] = c->x[22]; }   /* 0.4.460 diagnostic only */
-    if (__builtin_expect(c->wp_pc != 0, 0) && pc == c->wp_pc && !c->wp_snap_done && (c->x[30] & 0xfffffffffull) == 0x816bdccull) { c->wp_snap_done = 1; wp_snapshot(c, c->x[0], 0); }   /* 0.4.444: PMGR wait */
-    if (__builtin_expect(c->wp_pc != 0, 0) && c->wp_sn_n < 24 && pc == 0xfffffff0082e94dcull) {   /* 0.4.506 diagnostic: RTBuddy::start before the firmware-service wait: this+192 = role object; x0 field shows 'this' */ c->wp_sn[c->wp_sn_n][0] = 0; wp_snapshot(c, c->x[19] + 192, 2); c->wp_sn_lr2[c->wp_sn_n] = c->x[19]; c->wp_sn_n++; }
-    if (__builtin_expect(c->wp_pc != 0, 0) && c->wp_sn_n < 24 && ((pc == c->wp_pc && (c->x[30] & 0xfffffffffull) == 0x816bdccull) || (pc == 0xfffffff008075e48ull && (c->x[30] & 0xfffffffffull) == 0x82e94ecull))) {   /* 0.4.492: also the wait of RTBuddy (0x8075e48 called from 0x82e94e8) */ c->wp_snap2_done = 1; c->wp_sn[c->wp_sn_n][0] = 0; wp_snapshot(c, c->x[0], 2); c->wp_sn_lr2[c->wp_sn_n] = c->x[0]; c->wp_sn_n++; }   /* 0.4.449: every resource wait (up to 24) */   /* 0.4.446: second waiter (thread via 81613c0) */
-    if (__builtin_expect(c->wp_pc != 0, 0) && pc == c->wp_pc) { unsigned k = (c->wp_n++) & 15; c->wp_x0[k] = c->x[0]; c->wp_x1[k] = c->x[1]; if (pc == 0xfffffff0082e9becull) { uint64_t q = 0; if (!rt_rd(c, c->sp + 40, &q)) c->wp_x1[k] = q >> 32; /* requested state ([sp+44]) */ } c->wp_lr[k] = (pc == 0xfffffff0082e9becull) ? c->x[19] : c->x[30]; }   /* 0.4.429 diagnostic only; 0.4.627: at 0x82e9bec (after runAction in RTBuddy::setPowerState) x0=return value, "lr" slot = object x19 */
-    /* 0.4.414 MODELLED one-shot call: the first time pc == ch_pc, x1/x2 are set, x30 = pc (the call returns to the same instruction, which then executes normally) and execution continues at ch_target */
+    if (__builtin_expect(c->hk_pc != 0, 0) && pc == c->hk_pc && c->x[19] >= 0x1000) { c->hk_n++; (void)st(c, c->x[19] + 0x10b, 1, 1); (void)st(c, c->x[19] + 0x10c, 1, 0); }   /*  MODELLED hook */
+    if (__builtin_expect(c->wp_pc != 0, 0) && pc == c->wp_pc && !c->wp_pm_x0 && (c->x[30] & 0xfffffffffull) == 0x814a9f0ull) c->wp_pm_x0 = c->x[0];   
+    if (__builtin_expect(c->fp_pc != 0, 0) && pc == 0xfffffff00814a8c0ull && c->fn_n < 200) { unsigned k = c->fn_n++; c->fn_s[k][0] = 0; if (!wp_str(c, c->x[0], c->fn_s[k], 32)) snprintf(c->fn_s[k], 32, "?"); else { size_t l = strlen(c->fn_s[k]); if (l + 8 < 40) snprintf(c->fn_s[k] + l, 40 - l, "@%x", ({ uint64_t sl = 0; wp_rd(c, c->x[29] + 8, &sl); (unsigned)(sl & 0xfffffu); })); } }   /*  +lr;  diagnostic only */
+    if (__builtin_expect(c->fp_pc != 0, 0) && pc == 0xfffffff00814a7a0ull && c->fq_n < 16 && (c->x[30] & 0xfffffffffull) >= 0x82c0000ull && (c->x[30] & 0xfffffffffull) < 0x8330000ull) { unsigned k = c->fq_n++; c->fq_x0[k] = c->x[0]; c->fq_x1[k] = c->x[1]; c->fq_x2[k] = c->x[2]; c->fq_lr[k] = c->x[30]; c->fq_s[k][0] = 0; { size_t nn = 0; for (unsigned off = 0; off < 0x400 && nn < 100; off += 8) { uint64_t w, sp; char t[24]; if (wp_rd(c, c->x[0] + off, &w) || w < 0xffffffe000000000ull || wp_rd(c, w + 0x10, &sp) || sp < 0xffffffe000000000ull) continue; if (wp_str(c, sp, t, sizeof t)) nn += (size_t)snprintf(c->fq_s[k] + nn, sizeof c->fq_s[k] - nn, "%x=%s ", off, t); } } }   /* only: A7IOP-zone callers of publishFunctionParent(nub, RTBuddy); fq_s = role of x1 */
+    if (__builtin_expect(c->fp_pc != 0, 0) && pc == c->fp_pc && c->fp_n < 6 && (c->x[30] & 0xfffffffffull) == 0x8178864ull) { unsigned k = c->fp_n++; c->fp_x0[k] = c->x[0]; c->fp_x1[k] = c->x[1]; c->fp_lr[k] = c->x[30]; c->fp_s[k][0] = 0; if (!wp_str(c, c->x[1], c->fp_s[k], 48)) c->fp_s[k][0] = 0; }   /* only */
+    if (__builtin_expect(c->wp2_pc != 0, 0) && pc == c->wp2_pc && c->wp2_n < 8) { unsigned k = c->wp2_n++; c->wp2_x0[k] = c->x[0]; c->wp2_x19[k] = c->x[19]; c->wp2_x22[k] = c->x[22]; }   /* only */
+    if (__builtin_expect(c->wp_pc != 0, 0) && pc == c->wp_pc && !c->wp_snap_done && (c->x[30] & 0xfffffffffull) == 0x816bdccull) { c->wp_snap_done = 1; wp_snapshot(c, c->x[0], 0); }   /* PMGR wait */
+    if (__builtin_expect(c->wp_pc != 0, 0) && c->wp_sn_n < 24 && pc == 0xfffffff0082e94dcull) {   /* RTBuddy::start before the firmware-service wait: this+192 = role object; x0 field shows 'this' */ c->wp_sn[c->wp_sn_n][0] = 0; wp_snapshot(c, c->x[19] + 192, 2); c->wp_sn_lr2[c->wp_sn_n] = c->x[19]; c->wp_sn_n++; }
+    if (__builtin_expect(c->wp_pc != 0, 0) && c->wp_sn_n < 24 && ((pc == c->wp_pc && (c->x[30] & 0xfffffffffull) == 0x816bdccull) || (pc == 0xfffffff008075e48ull && (c->x[30] & 0xfffffffffull) == 0x82e94ecull))) {   /* also the wait of RTBuddy (0x8075e48 called from 0x82e94e8) */ c->wp_snap2_done = 1; c->wp_sn[c->wp_sn_n][0] = 0; wp_snapshot(c, c->x[0], 2); c->wp_sn_lr2[c->wp_sn_n] = c->x[0]; c->wp_sn_n++; }   /* every resource wait (up to 24) */   /* second waiter (thread via 81613c0) */
+    if (__builtin_expect(c->wp_pc != 0, 0) && pc == c->wp_pc) { unsigned k = (c->wp_n++) & 15; c->wp_x0[k] = c->x[0]; c->wp_x1[k] = c->x[1]; if (pc == 0xfffffff0082e9becull) { uint64_t q = 0; if (!rt_rd(c, c->sp + 40, &q)) c->wp_x1[k] = q >> 32; /* requested state ([sp+44]) */ } c->wp_lr[k] = (pc == 0xfffffff0082e9becull) ? c->x[19] : c->x[30]; }   /* only; at 0x82e9bec (after runAction in RTBuddy::setPowerState) x0=return value, "lr" slot = object x19 */
+    /*  MODELLED one-shot call: the first time pc == ch_pc, x1/x2 are set, x30 = pc (the call returns to the same instruction, which then executes normally) and execution continues at ch_target */
     if (__builtin_expect(c->ch_pc != 0, 0) && pc == c->ch_pc && c->ch_n == 0) { c->ch_n = 1; c->x[1] = c->ch_x1; c->x[2] = c->ch_x2; c->x[30] = pc; c->pc = c->ch_target; c->steps++; return 1; }
-    /* 0.4.675 MODELLED one-shot call (ASSUMPTION): at pc == bt_pc (entry of RTBuddy::setPowerState) with x0 = an RTBuddy whose DT flags look like ANS2 (bytes 289..294 = 0,0,1,0,0,1; [+336]==0; [+304]==0), the emulator issues ONE call bt_target(x0, 0, 0) - the kernel's own code that RTBuddyUserClient runs when a userspace daemon asks an IOP to boot without a firmware name. x0..x18 are saved and restored around it; the call returns to the same pc. */
+    /*  MODELLED one-shot call (ASSUMPTION): at pc == bt_pc (entry of RTBuddy::setPowerState) with x0 = an RTBuddy whose DT flags look like ANS2 (bytes 289..294 = 0,0,1,0,0,1; [+336]==0; [+304]==0), the emulator issues ONE call bt_target(x0, 0, 0) - the kernel's own code that RTBuddyUserClient runs when a userspace daemon asks an IOP to boot without a firmware name. x0..x18 are saved and restored around it; the call returns to the same pc. */
     if (__builtin_expect(c->bt_pc != 0, 0) && pc == c->bt_pc) {
         if (c->bt_n == 0) { uint64_t q8 = 0, q3 = 0, q4 = 0;
             if (!rt_rd(c, c->x[0] + 288, &q8) && !rt_rd(c, c->x[0] + 304, &q3) && !rt_rd(c, c->x[0] + 336, &q4) && ((q8 >> 8) & 0xffffffffffffull) == 0x010000010000ull && q3 == 0 && (q4 & 0xff) == 0) {
                 c->bt_n = 1; c->bt_obj = c->x[0]; memcpy(c->bt_save, c->x, sizeof c->bt_save); c->bt_sp = c->sp; c->x[1] = 0; c->x[2] = 0; c->x[30] = pc; c->pc = c->bt_target; c->steps++; return 1; } }
         else if (c->bt_n == 1 && c->sp == c->bt_sp) { memcpy(c->x, c->bt_save, sizeof c->bt_save); c->bt_n = 2; }   /* the call returned: registers back, the original instruction runs next */
     }
-    /* 0.4.694/0.4.700 MODELLED one-shot call chain (ASSUMPTION, NOT what real hardware does), run at the entry (PACIBSP) of AppleANS2NVMeController::probe / ::start (nh_pc / nh_pc2), every call is a direct jump to the function (no BLRAA, no PAC signing) that returns to the entry; x0..x30/sp are restored afterwards and the driver then runs unchanged:
+    /* / MODELLED one-shot call chain (ASSUMPTION, NOT what real hardware does), run at the entry (PACIBSP) of AppleANS2NVMeController::probe / ::start (nh_pc / nh_pc2), every call is a direct jump to the function (no BLRAA, no PAC signing) that returns to the entry; x0..x30/sp are restored afterwards and the driver then runs unchanged:
        step 0: IORegistryEntry::setProperty(provider x1, "AppleNANDStatus", "Ready") via the provider's own vtable slot +200 (creates an OSString);
-       step 1 (0.4.700, only when the kernel's memory device md0 exists): mdevadd(-1, nh_disk_pa >> 12, nh_disk_pages, phys=1) -> block dev_t of md1;
+       step 1 (only when the kernel's memory device md0 exists): mdevadd(-1, nh_disk_pa >> 12, nh_disk_pages, phys=1) -> block dev_t of md1;
        step 2: devfs_make_node(dev, DEVFS_BLOCK, 0, 5, 0600, "disk0"); step 3: devfs_make_node(cdev(md1), DEVFS_CHAR, 0, 5, 0600, "rdisk0").
        The name strings are written just below the stack pointer and the callee runs on a lowered sp. Real firmware path: the NVMe/ANS driver publishes IOMedia disk0 over the real NAND (ANS coprocessor: not emulated). */
     if (__builtin_expect(c->nh_pc != 0, 0) && (pc == c->nh_pc || pc == c->nh_pc2 || pc == c->nh_pc3) && (i == 0xd503237fu || (c->nh_pc3 == pc && (c->nh_vt_ok = -2)))) {
@@ -1694,11 +1700,11 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
             if (c->nh_step == 1) { c->nh_dev = (uint32_t)r; uint64_t q = 0; if ((int32_t)r >= 0 && !rt_rd(c, 0xfffffff00912e490ull + 0x30ull * (c->nh_dev & 0xffffff) + 24, &q)) c->nh_cdev = (uint32_t)q; else c->nh_step = 99; }
             if (c->nh_step < 99) c->nh_step++; }
         if (!c->nh_infl && c->nh_step == 15) c->nh_step = 16;
-        if (!c->nh_infl && c->nh_step == 16 && c->nh_obj && !c->nh_patched) {   /* 0.4.765 MODELLED: the IOKit matching thread never finishes the ANS2 job (provider and media stay Registered|FirstPublish = 0xa, never Matched), so IOServiceGetMatchingService (copyExistingServices(kIOServiceMatchedState)) finds nothing; set kIOServiceMatchedState (0x4) in the media's __state[0] (+72) by hand */
+        if (!c->nh_infl && c->nh_step == 16 && c->nh_obj && !c->nh_patched) {   /*  MODELLED: the IOKit matching thread never finishes the ANS2 job (provider and media stay Registered|FirstPublish = 0xa, never Matched), so IOServiceGetMatchingService (copyExistingServices(kIOServiceMatchedState)) finds nothing; set kIOServiceMatchedState (0x4) in the media's __state[0] (+72) by hand */
             c->nh_patched = 1; for (int k = 0; k < 2; k++) { uint64_t pa; uint64_t va = (k ? c->nh_obj2 : c->nh_obj) + 72; if (!va || va == 72) continue;
             if (MMU_ON(c) ? xlate(c, va, &pa) < 0 : (pa = va, 1)) { uint8_t *pp = ptr(c, pa, 4); if (pp) { uint32_t v; memcpy(&v, pp, 4); v |= 4u; memcpy(pp, &v, 4); c->nh_patched++; } } } }
-        if (!c->nh_infl && c->nh_step == 16 && c->nh_patched && c->ub_on) c->nh_step = 20;   /* 0.4.774: USB phase (AppleUSBDeviceMux) */
-        if (!c->nh_infl && c->nh_step >= 16 && (c->nh_step < 20 || c->nh_step >= 40) && pc == c->nh_pc && c->nh_pfail) { c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /* 0.4.766 MODELLED: AppleANS2NVMeController::probe returns NULL (probe failed) so the IOKit matching job ends and the busy count drops (restored's io_service_wait_quiet returns); the real probe/start would wait for ANS hardware forever */
+        if (!c->nh_infl && c->nh_step == 16 && c->nh_patched && c->ub_on) c->nh_step = 20;   /* USB phase (AppleUSBDeviceMux) */
+        if (!c->nh_infl && c->nh_step >= 16 && (c->nh_step < 20 || c->nh_step >= 40) && pc == c->nh_pc && c->nh_pfail) { c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /*  MODELLED: AppleANS2NVMeController::probe returns NULL (probe failed) so the IOKit matching job ends and the busy count drops (restored's io_service_wait_quiet returns); the real probe/start would wait for ANS hardware forever */
         if (!c->nh_infl && c->nh_step == 15) c->nh_step = 16;
         if (!c->nh_infl && (c->nh_step < 16 || (c->nh_step >= 20 && c->nh_step < 40))) {
             uint64_t fn = 0, a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0; int go = 0, zstk = 0; const char *nm = NULL;
@@ -1706,8 +1712,8 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
             if (c->nh_step == 1 && !go) { uint64_t q = 0; if (c->nh_disk && !rt_rd(c, 0xfffffff00912e490ull + 8, &q) && ((q >> 32) & 1)) { c->nh_mdready = 1; fn = c->nh_mdevadd; a0 = (uint64_t)(int64_t)-1; a1 = c->nh_disk_pa >> 12; a2 = c->nh_disk_pages; a3 = 1; go = 1; } else { c->nh_mdready = c->nh_disk ? -1 : 0; if (!c->nh_disk) c->nh_step = 4; } }
             if (c->nh_step == 2 && !go) { fn = c->nh_devfs; a0 = c->nh_dev; a1 = 1; a2 = 0; a3 = 5; a4 = 0x180; nm = "disk0"; go = 1; }
             if (c->nh_step == 3 && !go) { fn = c->nh_devfs; a0 = c->nh_cdev; a1 = 0; a2 = 0; a3 = 5; a4 = 0x180; nm = "rdisk0"; go = 1; }
-            if (c->nh_step == 4 && !go) { if (c->nh_prov && c->nh_fn && c->nh_key2) { fn = c->nh_fn; a0 = c->nh_prov; a1 = c->nh_key2; nm = "disk0"; go = 1; } else c->nh_step = c->nh_media && c->nh_prov ? 5 : 16; }   /* 0.4.704: setProperty(nub, "BSD Name", "disk0") so that IOBSDNameMatching("disk0") finds a service */
-            /* 0.4.764 MODELLED IOMedia chain (ASSUMPTION): IOMedia::MetaClass::alloc -> IOMedia::init(base 0, size, block 4096, attrs 0, whole 1, writable 1, hint 0, props 0) -> [vt+856](media, provider) (attach, slot found from the platform-nub code at 0x80be1a4) -> setProperty(media,"BSD Name","disk0") -> registerService(media, 0) = [vt+664]. Real path: the NVMe driver publishes it. */
+            if (c->nh_step == 4 && !go) { if (c->nh_prov && c->nh_fn && c->nh_key2) { fn = c->nh_fn; a0 = c->nh_prov; a1 = c->nh_key2; nm = "disk0"; go = 1; } else c->nh_step = c->nh_media && c->nh_prov ? 5 : 16; }   /* setProperty(nub, "BSD Name", "disk0") so that IOBSDNameMatching("disk0") finds a service */
+            /*  MODELLED IOMedia chain (ASSUMPTION): IOMedia::MetaClass::alloc -> IOMedia::init(base 0, size, block 4096, attrs 0, whole 1, writable 1, hint 0, props 0) -> [vt+856](media, provider) (attach, slot found from the platform-nub code at 0x80be1a4) -> setProperty(media,"BSD Name","disk0") -> registerService(media, 0) = [vt+664]. Real path: the NVMe driver publishes it. */
             if (c->nh_step >= 5 && c->nh_step < 10 && !go) {
                 uint64_t vt = 0, f = 0; const uint64_t sz = c->dsk_bytes ? c->dsk_bytes : c->nh_disk_pages << 12;
                 if (c->nh_step == 5) { fn = 0xfffffff00813e260ull; a0 = 0; go = 1; }
@@ -1718,7 +1724,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
                 else if (c->nh_step == 9) { if (!rt_rd(c, vt + 664, &f)) { fn = f; a0 = c->nh_obj; a1 = 0; go = 1; } else c->nh_step = 99; }
                 if (fn && (fn >> 32) != 0xfffffff0ull) { go = 0; c->nh_step = 99; }
             }
-            /* 0.4.770 MODELLED child media: the partition restored's ramrod_probe_media looks for under disk0 (Content Hint = APFS container GUID 7C3457EF-0000-11AA-AA11-00306543ECAC, BSD Name disk0s1, not whole), same alloc/init/attach/setProperty/register sequence, attached to the disk0 media */
+            /*  MODELLED child media: the partition restored's ramrod_probe_media looks for under disk0 (Content Hint = APFS container GUID 7C3457EF-0000-11AA-AA11-00306543ECAC, BSD Name disk0s1, not whole), same alloc/init/attach/setProperty/register sequence, attached to the disk0 media */
             if (c->dsk_bytes && c->nh_step >= 10 && c->nh_step < 16) c->nh_step = 16;   /* rootfs: the real IOGUIDPartitionScheme publishes the partitions from the DMG's GPT (512-byte blocks) */
             if (c->nh_step >= 10 && c->nh_step < 16 && !go) {
                 uint64_t vt = 0, f = 0; const uint64_t sz = c->dsk_bytes ? c->dsk_bytes : c->nh_disk_pages << 12;
@@ -1734,7 +1740,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
                 else if (c->nh_step == 21) { fn = 0xfffffff008ea70e4ull; go = 1; }   /* the class's static initializer (OSMetaClass ctor) */
                 else if (c->nh_step == 22) { fn = 0xfffffff00800b080ull; a0 = c->ub_r[0]; go = 1; }   /* OSMetaClass::postModLoad(handle): class name -> OSSymbol, registers the class */
                 else if (c->nh_step == 23) { fn = 0xfffffff008ea2a5cull; go = 1; }   /* AppleUSBDeviceMux metaclass alloc (vtable slot 12) */
-                else if (c->nh_step >= 27) { uint64_t o = c->ub_r[10], vt = 0, f = 0;   /* 0.4.775: IOUSBDeviceController (provider class restored polls for) */
+                else if (c->nh_step >= 27) { uint64_t o = c->ub_r[10], vt = 0, f = 0;   /* IOUSBDeviceController (provider class restored polls for) */
                     if (c->nh_step == 27) { fn = 0xfffffff00800af44ull; go = 1; a0 = 0xfffffff0074cd89aull; }   /* AppleSynopsysOTGDevice (concrete IOUSBDeviceController subclass): metaclass 0x9160930 */
                     else if (c->nh_step == 28) { fn = 0xfffffff008831c7cull; go = 1; }
                     else if (c->nh_step == 29) { fn = 0xfffffff00800b080ull; a0 = c->ub_r[7]; go = 1; }
@@ -1764,13 +1770,13 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
     }
     if (__builtin_expect(c->hle_pc != 0, 0) && pc == c->hle_pc && hle_try(c) > 0) return 1;
     if (__builtin_expect(c->sha_pc != 0, 0) && pc == c->sha_pc && sha_try(c) > 0) return 1;
-    if (__builtin_expect(c->ret0_pc != 0, 0) && pc == c->ret0_pc && i == 0xd503237fu) { c->ret0_hits++; c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /* 0.4.767 MODELLED: AppleSOCTuner::start waits forever for the "function-dispidle_ctrl" provider (blocks the IOKit matching thread, so nothing after it - IOMedia, IOMediaBSDClient - is ever matched); (the first attempt, a NULL from the waiting helper, made its REQUIRE macro panic) AppleSOCTuner::start (0x8836b20) is entered and returns false at once, so the driver just does not attach */
-    /* 0.4.773 MODELLED: IODTNVRAM::setProperty (0x80c8c60) while _ofDict ([this+192]) is still NULL (the NVRAM controller is never registered here, so initOFVariables never ran) does what that function's prologue does, as guest calls on a scratch stack below sp:
+    if (__builtin_expect(c->ret0_pc != 0, 0) && pc == c->ret0_pc && i == 0xd503237fu) { c->ret0_hits++; c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /*  MODELLED: AppleSOCTuner::start waits forever for the "function-dispidle_ctrl" provider (blocks the IOKit matching thread, so nothing after it - IOMedia, IOMediaBSDClient - is ever matched); (the first attempt, a NULL from the waiting helper, made its REQUIRE macro panic) AppleSOCTuner::start (0x8836b20) is entered and returns false at once, so the driver just does not attach */
+    /*  MODELLED: IODTNVRAM::setProperty (0x80c8c60) while _ofDict ([this+192]) is still NULL (the NVRAM controller is never registered here, so initOFVariables never ran) does what that function's prologue does, as guest calls on a scratch stack below sp:
      * OSDictionary::withCapacity(1) (0x80157fc) -> [this+192], then kalloc_canblock(&16, 1, site 0x8f97b80) (0x7a554b8) -> a 16-byte record {0, 0, byte 11 = 0x22} -> [this+224] (the code at 0x80c8e54 reads byte 11 of it); then the original call continues unchanged. */
-    /* 0.4.774 MODELLED: AppleUSBDeviceMux::setProperties (0x8ea4388) runs its action through an IOCommandGate ([this+352]) that start() would have created; there is no USB stack, so the property set just succeeds. */
+    /*  MODELLED: AppleUSBDeviceMux::setProperties (0x8ea4388) runs its action through an IOCommandGate ([this+352]) that start() would have created; there is no USB stack, so the property set just succeeds. */
     if (__builtin_expect(c->ub_on != 0, 0) && pc == 0xfffffff008282e4cull && i == 0xd503237fu) { c->x[0] = 0; c->pc = c->x[30]; c->ub_setp += 1000; c->steps++; return 1; }   /* MODELLED: IOUSBDeviceController::setProperties (restored's USB description); needs members created by start() */
     if (__builtin_expect(c->ub_on != 0, 0) && pc == 0xfffffff008ea4388ull && i == 0xd503237fu) { c->x[0] = 0; c->pc = c->x[30]; c->ub_setp++; c->steps++; return 1; }
-    /* 0.4.773 MODELLED: IODTNVRAM::syncOFVariables (0x80c6170) returns success without writing a flash image (there is no NVRAM controller / image); the variables stay in _ofDict and are read back from there. */
+    /*  MODELLED: IODTNVRAM::syncOFVariables (0x80c6170) returns success without writing a flash image (there is no NVRAM controller / image); the variables stay in _ofDict and are read back from there. */
     if (__builtin_expect(c->nv_on != 0, 0) && pc == 0xfffffff0080c6170ull && i == 0xd503237fu) { c->x[0] = 0; c->pc = c->x[30]; c->nv_sync++; c->steps++; return 1; }
     if (__builtin_expect(c->nv_on != 0, 0) && pc == 0xfffffff0080c8c60ull) {
         if ((c->nv_st == 1 || c->nv_st == 3) && c->x[30] == pc) {
@@ -1784,13 +1790,14 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
             c->nv_st = 2; c->sp = c->nv_sv[5]; for (int k = 0; k < 4; k++) c->x[k] = c->nv_sv[k]; c->x[30] = c->nv_sv[4]; c->pc = pc; c->steps++; return 1;
         }
         if (c->nv_st == 0 && i == 0xd503237fu && c->x[30] != pc) { uint64_t dd = 1; if (!rt_rd(c, c->x[0] + 192, &dd) && dd == 0) {
-            for (int k = 0; k < 4; k++) c->nv_sv[k] = c->x[k]; c->nv_sv[4] = c->x[30]; c->nv_sv[5] = c->sp; c->nv_st = 1; c->sp -= 0x400;
+            for (int k = 0; k < 4; k++) c->nv_sv[k] = c->x[k];
+            c->nv_sv[4] = c->x[30]; c->nv_sv[5] = c->sp; c->nv_st = 1; c->sp -= 0x400;
             c->x[0] = 1; c->x[30] = pc; c->pc = 0xfffffff0080157fcull; c->steps++; return 1; } }
         if (c->nv_st == 2) c->nv_st = 0;
     }
     if (__builtin_expect(c->io_on != 0, 0) && (pc == 0xfffffff00813ef0cull || pc == 0xfffffff00813f05cull) && (i == 0xd503237fu || c->x[30] == pc)) return io_rw_hook(c, pc, pc == 0xfffffff00813f05cull);
-    if (__builtin_expect(c->er_n != 0, 0)) for (int k = 0; k < c->er_n; k++) if (pc == c->er_pc[k] && i == 0xd503237fu) { c->er_hits++; if (c->er_hits <= 40) fprintf(stderr, "[io] %llx x0=%llx x1=%llx x2=%llx x3=%llx x4=%llx x5=%llx lr=%llx\n", (unsigned long long)(pc & 0xfffffffffull), (unsigned long long)c->x[0], (unsigned long long)c->x[1], (unsigned long long)c->x[2], (unsigned long long)c->x[3], (unsigned long long)c->x[4], (unsigned long long)c->x[5], (unsigned long long)(c->x[30] & 0xfffffffffull)); if (c->er_hits <= 6) for (int o = 0; o < 2; o++) { uint64_t base = o ? c->x[5] : c->x[3], w; fprintf(stderr, "[io]  %s words:", o ? "completion" : "buffer"); for (int z = 0; z < 16; z++) { if (rt_rd(c, base + 8 * z, &w)) { fprintf(stderr, " ?"); } else fprintf(stderr, " %llx", (unsigned long long)w); } fprintf(stderr, "\n"); } c->x[0] = 0xe00002bcull; c->pc = c->x[30]; c->steps++; return 1; }   /* 0.4.771 MODELLED: IOMedia::read/write (+ attribute variants) fail with kIOReturnError at once: there is no storage provider under the modelled disk0, the partition schemes that probe the new media would otherwise call a non-IOStorage provider ("IOGMD: not wired for the IODMACommand" panic); the synchronous IOStorage::read returns the error without waiting for a completion */
-    if (__builtin_expect(c->wq_on != 0, 0) && pc == 0xfffffff0080761f4ull && c->x[30] == 0xfffffff007b73e84ull) { c->wq_hits++; c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /* 0.4.769 MODELLED: the user-space MIG routine 2832 (_Xio_service_wait_quiet, stub 0x7b73de0 -> IOService::waitQuiet(ns) at 0x80761f4) returns kIOReturnSuccess at once: the IOKit matching workers wait for SoC "function-*" services this emulator never publishes, so the busy count never drops; kernel-internal waitForService calls are untouched */
+    if (__builtin_expect(c->er_n != 0, 0)) for (int k = 0; k < c->er_n; k++) if (pc == c->er_pc[k] && i == 0xd503237fu) { c->er_hits++; if (c->er_hits <= 40) fprintf(stderr, "[io] %llx x0=%llx x1=%llx x2=%llx x3=%llx x4=%llx x5=%llx lr=%llx\n", (unsigned long long)(pc & 0xfffffffffull), (unsigned long long)c->x[0], (unsigned long long)c->x[1], (unsigned long long)c->x[2], (unsigned long long)c->x[3], (unsigned long long)c->x[4], (unsigned long long)c->x[5], (unsigned long long)(c->x[30] & 0xfffffffffull)); if (c->er_hits <= 6) for (int o = 0; o < 2; o++) { uint64_t base = o ? c->x[5] : c->x[3], w; fprintf(stderr, "[io]  %s words:", o ? "completion" : "buffer"); for (int z = 0; z < 16; z++) { if (rt_rd(c, base + 8 * z, &w)) { fprintf(stderr, " ?"); } else fprintf(stderr, " %llx", (unsigned long long)w); } fprintf(stderr, "\n"); } c->x[0] = 0xe00002bcull; c->pc = c->x[30]; c->steps++; return 1; }   /*  MODELLED: IOMedia::read/write (+ attribute variants) fail with kIOReturnError at once: there is no storage provider under the modelled disk0, the partition schemes that probe the new media would otherwise call a non-IOStorage provider ("IOGMD: not wired for the IODMACommand" panic); the synchronous IOStorage::read returns the error without waiting for a completion */
+    if (__builtin_expect(c->wq_on != 0, 0) && pc == 0xfffffff0080761f4ull && c->x[30] == 0xfffffff007b73e84ull) { c->wq_hits++; c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /*  MODELLED: the user-space MIG routine 2832 (_Xio_service_wait_quiet, stub 0x7b73de0 -> IOService::waitQuiet(ns) at 0x80761f4) returns kIOReturnSuccess at once: the IOKit matching workers wait for SoC "function-*" services this emulator never publishes, so the busy count never drops; kernel-internal waitForService calls are untouched */
     if (__builtin_expect(c->trcp_n != 0, 0)) for (int k = 0; k < c->trcp_n; k++) if (pc == c->trcp[k] && c->trcp_hit[k] < 400) { c->trcp_hit[k]++; char ms[100]; int mn = 0; uint64_t mid = 0; if (c->x[0] >> 48 == 0xffffull) { for (int w = 0; w < 12 && mn < 96; w++) { uint64_t v = 0; if (rt_rd(c, c->x[0] + 32 + 8 * w, &v)) break; for (int bq = 0; bq < 8; bq++) { unsigned ch = (v >> (8 * bq)) & 255; ms[mn++] = (ch >= 32 && ch < 127) ? (char)ch : '.'; } } rt_rd(c, c->x[0] + 16, &mid); } ms[mn] = 0;
                     uint64_t xvp = 0; rt_rd(c, c->x[27], &xvp); uint64_t xvp0 = 0; if ((c->x[0] >> 36) == 0xffffffeull) rt_rd(c, c->x[0], &xvp0); if ((pc & 0xfffffffull) == 0x8140d68) { char nm[33] = {0}; for (int w = 0; w < 4; w++) { uint64_t v = 0; if (rt_rd(c, c->x[2] + 8 * w, &v)) break; memcpy(nm + 8 * w, &v, 8); } for (int q = 0; q < 32; q++) if (nm[q] && (nm[q] < 32 || nm[q] > 126)) nm[q] = 0; fprintf(stderr, "[bsdname] media %llx name=%s\n", (unsigned long long)c->x[0], nm); }
                     fprintf(stderr, "[tp] %llx x0=%llx x1=%llx x2=%llx x3=%llx x8=%llx x9=%llx x22=%llx lr=%llx st=%llu mid=%llu m=%s x19=%llx x26=%llx x27=%llx vp27=%llx vp0=%llx x10=%llx x11=%llx x12=%llx\n", (unsigned long long)(pc & 0xfffffffffull), (unsigned long long)c->x[0], (unsigned long long)c->x[1], (unsigned long long)c->x[2], (unsigned long long)c->x[3], (unsigned long long)c->x[8], (unsigned long long)c->x[9], (unsigned long long)c->x[22], (unsigned long long)c->x[30], (unsigned long long)c->steps, (unsigned long long)(mid >> 32), ms, (unsigned long long)c->x[19], (unsigned long long)c->x[26], (unsigned long long)c->x[27], (unsigned long long)xvp, (unsigned long long)xvp0, (unsigned long long)c->x[10], (unsigned long long)c->x[11], (unsigned long long)c->x[12]); }
@@ -1800,7 +1807,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
 __attribute__((noinline)) static void step_hooks_b(A64 *c, uint64_t pc, uint32_t i) {
     if (c->pp2_pc && pc == c->pp2_pc && !c->pp2_hit && c->x[c->pp2_reg & 31] == c->pp2_val) { c->pp2_hit = 1; memcpy(c->pp2_x, c->x, sizeof c->x); c->pp2_sp = c->sp; }
     if (c->cr_on && (i & 0xfc000000u) == 0x94000000u && (c->daif & 3) == 0 && c->el == 1) { int64_t dd = (int64_t)(i & 0x3ffffffu); if (dd & 0x2000000) dd -= 0x4000000; unsigned q = c->cr_n++ % 64; c->cr_pc[q] = pc; c->cr_tg[q] = pc + (uint64_t)(dd * 4); }
-    if (c->snap_pc && pc == c->snap_pc && !c->snap_n) { c->snap_n = 1; c->snap_fp = c->x[29]; c->snap_lr = c->x[30]; c->snap_sp = c->sp; c->snap_x0 = c->x[0]; c->snap_step = c->steps; }   /* 0.4.212 diagnostic: first entry into the panic function */
+    if (c->snap_pc && pc == c->snap_pc && !c->snap_n) { c->snap_n = 1; c->snap_fp = c->x[29]; c->snap_lr = c->x[30]; c->snap_sp = c->sp; c->snap_x0 = c->x[0]; c->snap_step = c->steps; }   /* first entry into the panic function */
     if (c->hist_pc && pc == c->hist_pc) { unsigned q = 0; while (q < c->hist_n && !(c->hist_lr[q] == c->x[30] && c->hist_x1[q] == c->x[1])) q++; if (q < c->hist_n) c->hist_cnt[q]++; else if (c->hist_n < 24) { c->hist_lr[q] = c->x[30]; c->hist_x1[q] = c->x[1]; c->hist_cnt[q] = 1; c->hist_n++; } else c->hist_other++; }
 }
 
@@ -1904,7 +1911,7 @@ int a64_add_device(A64 *c, const A64Dev *d) {
 
 
 /* ------------------------------------------------------------------------------------------------
- * 0.4.712 block cache (stage 0 of the block JIT).  Hot straight-line runs of instructions are
+ *  block cache (stage 0 of the block JIT).  Hot straight-line runs of instructions are
  * remembered as blocks; running a block skips the per-step overhead of step() (interrupt checks, fetch,
  * hook bloom, coverage, ...) and executes the SAME exec() as the interpreter, so the semantics are
  * identical by construction.  Safety rules:
@@ -2013,7 +2020,7 @@ static int jit_class(const A64 *c, uint32_t w) {
         else if ((w >> 25) == 0x6B && ((w >> 16) & 31) == 31 && (((w >> 10) & 63) == 2 || ((w >> 10) & 63) == 3) && ((((w >> 21) & 15) == 0) || (((w >> 21) & 15) == 8))) return 2;   /* BRAA/BRAB/BRAAZ/BRABZ: like BR, no signature check */
         else if ((w >> 25) == 0x6B && ((w >> 16) & 31) == 31 && (((w >> 10) & 63) == 2 || ((w >> 10) & 63) == 3) && ((((w >> 21) & 15) == 1) || (((w >> 21) & 15) == 9))) { }   /* BLRAA/BLRAB/BLRAAZ/BLRABZ: like BLR */
         else if ((w & 0xfffff01fu) == 0xd503301fu) return ((w >> 5) & 7) == 2 ? 0 : 1;   /* DSB/DMB/ISB/SB: no effect (CLREX clears the monitor: stays in exec) */
-        else if ((w & 0xfff00000u) == 0xd5300000u) return 1;   /* 0.4.759 MRS (any system register): a read, executed through exec() with the step count flushed (a fault or trap leaves the block like a load fault) */
+        else if ((w & 0xfff00000u) == 0xd5300000u) return 1;   /*  MRS (any system register): a read, executed through exec() with the step count flushed (a fault or trap leaves the block like a load fault) */
         else if ((w & 0xfffff0ffu) == 0xd50340dfu) return 1;   /* MSR DAIFSet,#imm: only masks interrupts, so nothing can become takeable inside the block (DAIFClr stays in the interpreter) */
         else if (w == 0xd65f0bffu || w == 0xd65f0fffu) return 2;                   /* RETAA, RETAB */
         else if ((w & 0xfffff01fu) == 0xd503201fu) { unsigned h = (w >> 5) & 0x7f; return (h >= 2 && h <= 5) ? 0 : 1; }   /* HINT (NOP, PACIBSP, ...) but not WFE/WFI/SEV/SEVL */
@@ -2505,7 +2512,7 @@ static int jit_try(A64 *c, uint64_t limit) {
     if (pc & 3) return 0;
     const uint8_t *page;
     if (MMU_ON(c)) {
-        if (!(c->if_valid && (pc >> 12) == c->if_pg)) {   /* 0.4.758: fill the ifetch page cache here (same walk as the interpreter's fetch) instead of spending one interpreted step per page change */
+        if (!(c->if_valid && (pc >> 12) == c->if_pg)) {   /* fill the ifetch page cache here (same walk as the interpreter's fetch) instead of spending one interpreted step per page change */
             if (c->mode == A64_MODE_SYSTEM && (((c->el == 0 || !(c->daif & 2)) && (c->irq_line || a64_irq_asserted(c))) || ((c->el == 0 || !(c->daif & 1)) && fiq_asserted(c)))) { JR(1); return 0; }   /* an interrupt is taken before the fetch: no walk */
             uint64_t ppc; if (xlate(c, pc, &ppc) >= 0) { JR(1); return 0; }
             uint8_t *fb = ptr(c, ppc & ~0xfffull, 4096); if (!fb || !ptr(c, ppc, 4)) { JR(1); return 0; }
@@ -2633,12 +2640,12 @@ static void wb_rebuild(A64 *c) {
     uint64_t l[] = { c->e6_pc ? 0xfffffff007ed1ca8ull : 0, c->nh_pc, c->nh_pc2, c->nh_pc3, c->cap_pc, c->hk_pc, c->wp_pc, c->wp_pc ? 0xfffffff0082e94dcull : 0, c->wp_pc ? 0xfffffff008075e48ull : 0, c->wp_pc ? 0xfffffff0082e9becull : 0,
         c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->snap_pc, c->hist_pc, c->hle_pc, c->sha_pc, c->ret0_pc, c->wq_on ? 0xfffffff0080761f4ull : 0, c->nv_on ? 0xfffffff0080c8c60ull : 0, c->nv_on ? 0xfffffff0080c6170ull : 0, c->ub_on ? 0xfffffff008ea4388ull : 0, c->ub_on ? 0xfffffff008282e4cull : 0 };
     const int mw0 = c->mw_any;
-    c->mw_any = (c->bh_hi && c->bh_n < 64) || (c->watch_hi && c->watch_n < 24) || (c->sw_hi && c->sw_n < 16) || (c->swb[0].hi && c->swb[0].n < 8) || (c->swb[1].hi && c->swb[1].n < 8);   /* 0.4.690: memory-watch recorders only while one can still record */
+    c->mw_any = (c->bh_hi && c->bh_n < 64) || (c->watch_hi && c->watch_n < 24) || (c->sw_hi && c->sw_n < 16) || (c->swb[0].hi && c->swb[0].n < 8) || (c->swb[1].hi && c->swb[1].n < 8);   /* memory-watch recorders only while one can still record */
     if (mw0 != c->mw_any) { memset(c->tlb_tag, 0, sizeof c->tlb_tag); memset(c->tlb_hd, 0, sizeof c->tlb_hd); memset(c->tlb_hw, 0, sizeof c->tlb_hw); c->if_valid = false; }   /* watches switched on/off: refill the fast-path deltas */
     memset(c->wb, 0, sizeof c->wb);
     for (unsigned k = 0; k < sizeof l / sizeof l[0]; k++) if (l[k]) c->wb[(l[k] >> 2) & 4095] = 1;
     for (int k = 0; k < c->trcp_n; k++) c->wb[(c->trcp[k] >> 2) & 4095] = 1;
-    for (int k = 0; k < c->er_n; k++) c->wb[(c->er_pc[k] >> 2) & 4095] = 1;   /* 0.4.764 XN_TRACEPC */
+    for (int k = 0; k < c->er_n; k++) c->wb[(c->er_pc[k] >> 2) & 4095] = 1;   /*  XN_TRACEPC */
     { JitSt *j = c->jit; if (j && j->tab && memcmp(j->wbsave, c->wb, sizeof c->wb)) { memcpy(j->wbsave, c->wb, sizeof c->wb); memset(j->tab, 0, ((size_t)1 << JB_BITS) * sizeof(JBlk)); memset(c->icb, 0, sizeof c->icb); c->jit_ver++; c->jit_verh++; } }   /* hook set changed: blocks may contain a hook pc */
 }
 

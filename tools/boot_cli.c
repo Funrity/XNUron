@@ -52,49 +52,50 @@ int main(int argc, char **argv) {
     A64Machine *m = a64_attempt_ipsw(file_read, f, sz); if (!m) { fprintf(stderr, "out of memory\n"); return 2; }
     uint64_t steps = 0; A64MState st; clock_t t0 = clock(), tp = t0; uint64_t ph = 0, pm = 0;
     { struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = on_segv; sa.sa_flags = SA_SIGINFO; sigaction(SIGSEGV, &sa, NULL); g_cpu = g_cpu_ph = a64m_cpu(m); }
-    { /* 0.4.750 diagnostic (changes nothing): XN_DUMPFN="7b85600+800,8d24680+1800" prints the kernel-image words at 0xfffffff0<hex>.. as "[fnw] <va>: <words>" (kernel text is static, so a run of 1 M steps is enough); disassemble offline with llvm-objdump */
+    { /* XN_DUMPFN="7b85600+800,8d24680+1800" prints the kernel-image words at 0xfffffff0<hex>.. as "[fnw] <va>: <words>" (kernel text is static, so a run of 1 M steps is enough); disassemble offline with llvm-objdump */
       const char *df = getenv("XN_DUMPFN"); const uint64_t KB = 0x801004000ull, KV = 0xfffffff007004000ull;
       while (df && *df) { char *e; uint64_t va = 0xfffffff000000000ull | strtoull(df, &e, 16); if (*e != '+') break; uint64_t len = strtoull(e + 1, &e, 16);
         fprintf(stderr, "[fnw] %llx:", (unsigned long long)(va & 0xfffffffffull));
         for (uint64_t z = 0; z < len; z += 4) { uint32_t w = 0; uint8_t *q = a64m_ram_at(m, va + z - KV + KB, 4); if (q) memcpy(&w, q, 4); fprintf(stderr, " %08x", w); }
         fprintf(stderr, "\n"); df = *e == ',' ? e + 1 : e; } }
-    { /* 0.4.763 diagnostic (changes nothing): XN_FINDSTR="IOMedia,BSD Name" lists every exact NUL-delimited occurrence of each string in the kernel image ("[fstr] <string> @ <va>") and every adrp+add pair (add within 6 instructions, same register) that builds that address ("[fxref] <string> <va of the add>") */
+    { /* XN_FINDSTR="IOMedia,BSD Name" lists every exact NUL-delimited occurrence of each string in the kernel image ("[fstr] <string> @ <va>") and every adrp+add pair (add within 6 instructions, same register) that builds that address ("[fxref] <string> <va of the add>") */
       const char *fs = getenv("XN_FINDSTR"); const uint64_t KB = 0x801004000ull, KV = 0xfffffff007004000ull, LEN = 0x3000000ull;
       const uint8_t *img = fs ? a64m_ram_at(m, KB, LEN) : NULL;
       while (img && fs && *fs) { char str[96]; size_t n = 0; while (*fs && *fs != ',' && n < 95) str[n++] = *fs++; str[n] = 0; if (*fs == ',') fs++; if (!n) continue;
         for (uint64_t o = 1; o + n + 1 < LEN; o++) { if (img[o - 1] != 0 || memcmp(img + o, str, n) || img[o + n] != 0) continue; uint64_t sva = KV + o; fprintf(stderr, "[fstr] %s @ %llx\n", str, (unsigned long long)(sva & 0xfffffffffull));
           for (uint64_t c = 0; c + 4 <= LEN; c += 4) { uint32_t w; memcpy(&w, img + c, 4); if ((w & 0x9f000000u) != 0x90000000u) continue; int rd = w & 31; int64_t im = (((int64_t)((w >> 5) & 0x7ffff) << 2) | ((w >> 29) & 3)); if (im & 0x100000) im -= 0x200000; uint64_t pg = ((KV + c) & ~0xfffull) + ((uint64_t)im << 12); if (pg != (sva & ~0xfffull)) continue;
             for (int q = 1; q <= 6 && c + 4 * (uint64_t)(q + 1) <= LEN; q++) { uint32_t x; memcpy(&x, img + c + 4 * q, 4); if ((x & 0xffc003e0u) == (0x91000000u | ((uint32_t)rd << 5)) && ((x >> 10) & 0xfff) == (sva & 0xfff)) { fprintf(stderr, "[fxref] %s %llx\n", str, (unsigned long long)((KV + c + 4 * q) & 0xfffffffffull)); break; } } } } } }
-    { /* 0.4.763 diagnostic (changes nothing): XN_FINDBL="813f8c0,..." lists every bl/b instruction in the kernel image that targets 0xfffffff0<hex> ("[fbl] <target> <va of the caller instruction> bl|b") */
+    { /* XN_FINDBL="813f8c0,..." lists every bl/b instruction in the kernel image that targets 0xfffffff0<hex> ("[fbl] <target> <va of the caller instruction> bl|b") */
       const char *fb = getenv("XN_FINDBL"); const uint64_t KB = 0x801004000ull, KV = 0xfffffff007004000ull, LEN = 0x3000000ull;
       const uint8_t *img = fb ? a64m_ram_at(m, KB, LEN) : NULL;
       while (img && fb && *fb) { char *e; uint64_t t = 0xfffffff000000000ull | strtoull(fb, &e, 16); fb = *e == ',' ? e + 1 : e;
         for (uint64_t c = 0; c + 4 <= LEN; c += 4) { uint32_t w; memcpy(&w, img + c, 4); if ((w & 0x7c000000u) != 0x14000000u) continue; int64_t im = w & 0x3ffffff; if (im & 0x2000000) im -= 0x4000000; if (KV + c + (uint64_t)(im * 4) == t) fprintf(stderr, "[fbl] %llx %llx %s\n", (unsigned long long)(t & 0xfffffffffull), (unsigned long long)((KV + c) & 0xfffffffffull), (w >> 31) ? "bl" : "b"); } } }
-    { /* 0.4.775 diagnostic (changes nothing): XN_FINDCTOR="9146e10,..." lists code where "adrp x0/add x0" forms 0xfffffff00<hex> and a bl to the OSMetaClass ctor (0x8009f14) follows within 8 instructions ("[fctor] <target> <va of the adrp> <entry guess>") */
+    { /* XN_FINDCTOR="9146e10,..." lists code where "adrp x0/add x0" forms 0xfffffff00<hex> and a bl to the OSMetaClass ctor (0x8009f14) follows within 8 instructions ("[fctor] <target> <va of the adrp> <entry guess>") */
       const char *fc = getenv("XN_FINDCTOR"); const uint64_t KB = 0x801004000ull, KV = 0xfffffff007004000ull, LEN = 0x3000000ull;
       const uint8_t *img = fc ? a64m_ram_at(m, KB, LEN) : NULL;
       while (img && fc && *fc) { char *e; uint64_t t = 0xfffffff000000000ull | strtoull(fc, &e, 16); fc = *e == ',' ? e + 1 : e;
         for (uint64_t c = 0; c + 200 <= LEN; c += 4) { uint32_t w, w2; memcpy(&w, img + c, 4); memcpy(&w2, img + c + 4, 4); if ((w & 0x9f000000u) != 0x90000000u || (w2 & 0xffc00000u) != 0x91000000u || (w & 31u) != ((w2 >> 5) & 31u)) continue;
           int64_t im = (int64_t)(((w >> 29) & 3) | (((w >> 5) & 0x7ffff) << 2)); if (im & 0x100000) im -= 0x200000; uint64_t T = ((KV + c) & ~0xfffull) + (uint64_t)(im << 12) + ((w2 >> 10) & 0xfff);
-          if (T != t) continue; int hit = 0; for (int k2 = 2; k2 < 40; k2++) { uint32_t b; memcpy(&b, img + c + 4 * k2, 4); if ((b & 0xfc000000u) == 0x94000000u) { int64_t bi = b & 0x3ffffff; if (bi & 0x2000000) bi -= 0x4000000; if (KV + c + 4 * k2 + (uint64_t)(bi * 4) == 0xfffffff008009f14ull) hit = 1; } }
+          if (T != t) continue;
+          int hit = 0; for (int k2 = 2; k2 < 40; k2++) { uint32_t b; memcpy(&b, img + c + 4 * k2, 4); if ((b & 0xfc000000u) == 0x94000000u) { int64_t bi = b & 0x3ffffff; if (bi & 0x2000000) bi -= 0x4000000; if (KV + c + 4 * k2 + (uint64_t)(bi * 4) == 0xfffffff008009f14ull) hit = 1; } }
           uint64_t g = c; for (int k2 = 0; k2 < 16 && g >= 4; k2++, g -= 4) { uint32_t b; memcpy(&b, img + g, 4); if (b == 0xd503237fu) break; }
           fprintf(stderr, "[fctor]%s %llx %llx %llx\n", hit ? "" : "?", (unsigned long long)(t & 0xfffffffffull), (unsigned long long)((KV + c) & 0xfffffffffull), (unsigned long long)((KV + g) & 0xfffffffffull)); } } }
-    { /* 0.4.769 diagnostic (changes nothing): XN_FINDMIG=2800 lists 8-aligned qwords of the kernel image whose low half is the given MIG subsystem start id and whose high half (end id) is within +400 ("[fmig] <va> end=<n>"); the routine table follows at +24 */
+    { /* XN_FINDMIG=2800 lists 8-aligned qwords of the kernel image whose low half is the given MIG subsystem start id and whose high half (end id) is within +400 ("[fmig] <va> end=<n>"); the routine table follows at +24 */
       const char *fm = getenv("XN_FINDMIG"); const uint64_t KB = 0x801004000ull, KV = 0xfffffff007004000ull, LEN = 0x3000000ull;
       const uint8_t *img = fm ? a64m_ram_at(m, KB, LEN) : NULL;
       if (img) { uint32_t st0 = (uint32_t)strtoul(fm, 0, 10); for (uint64_t o = 0; o + 8 <= LEN; o += 8) { uint64_t w; memcpy(&w, img + o, 8); if ((uint32_t)w == st0 && (w >> 32) > st0 && (w >> 32) < st0 + 400) fprintf(stderr, "[fmig] %llx end=%u\n", (unsigned long long)(KV + o), (unsigned)(w >> 32)); } } }
     if (getenv("XN_ISAMPLE")) a64_ihist = calloc(1u << 20, sizeof(uint32_t));
-    if (getenv("XN_PHASE")) {   /* 0.4.754: where the wall time goes: SIGPROF every ms, counted by the phase the run loop was in */
+    if (getenv("XN_PHASE")) {   /* where the wall time goes: SIGPROF every ms, counted by the phase the run loop was in */
         static const char *nm[6] = { "outside-run", "dispatch", "native", "interp", "compile", "hle" };
         (void)nm; struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = phase_tick; sigaction(SIGPROF, &sa, NULL);
         struct itimerval it = { { 0, 1000 }, { 0, 1000 } }; setitimer(ITIMER_PROF, &it, NULL); }
-    { const char *hp = getenv("XN_HIST_PC"); if (hp) a64m_cpu(m)->hist_pc = strtoull(hp, 0, 16); } a64m_cpu(m)->cr_on = 1; a64m_cpu(m)->snap_pc = 0xfffffff007a44164ull;   /* 0.4.138 diagnostic; 0.4.212: snapshot at the first entry of panic() */
-    /* 0.4.706 sampling profiler (XN_SAMPLE=1): runs in odd slices of 1009 steps and records the PC; aggregated per kernel function entry (nearest preceding PACIBSP) or per 256-byte EL0 block */
+    { const char *hp = getenv("XN_HIST_PC"); if (hp) a64m_cpu(m)->hist_pc = strtoull(hp, 0, 16); } a64m_cpu(m)->cr_on = 1; a64m_cpu(m)->snap_pc = 0xfffffff007a44164ull;   /* ; snapshot at the first entry of panic() */
+    /*  sampling profiler (XN_SAMPLE=1): runs in odd slices of 1009 steps and records the PC; aggregated per kernel function entry (nearest preceding PACIBSP) or per 256-byte EL0 block */
     struct { uint64_t key; uint64_t n; int el; } *sp = NULL; const unsigned SPN = 1u << 18; uint64_t nsamp = 0, el0s = 0, idles = 0; unsigned slice = 200000;
     if (getenv("XN_SAMPLE")) { sp = calloc(SPN, sizeof *sp); slice = 100003; }
     while ((st = a64m_run(m, slice, false)) == A64M_RUNNING) {
         if (sp) { A64 *cs = a64m_cpu(m); uint64_t pcv = cs->pc, key; int el = cs->el; nsamp++; if (el == 0) el0s++; if (cs->idle) idles++;
-            if (el == 1 && getenv("XN_SAMPLE")[0] == '2') key = (pcv & ~0x3full) | 1;   /* 0.4.751: XN_SAMPLE=2 buckets kernel PCs by 64 bytes (where inside a hot function the steps go) */
+            if (el == 1 && getenv("XN_SAMPLE")[0] == '2') key = (pcv & ~0x3full) | 1;   /* XN_SAMPLE=2 buckets kernel PCs by 64 bytes (where inside a hot function the steps go) */
             else if (el == 1 && pcv >= 0xfffffff007004000ull && pcv < 0xfffffff007004000ull + 0x2400000ull) { uint64_t fv = pcv & ~3ull; key = 0; for (int back = 0; back < 2048; back++, fv -= 4) { uint8_t *f8 = a64m_ram_at(m, fv - 0xfffffff007004000ull + 0x801004000ull, 4); if (!f8) break; uint32_t w; memcpy(&w, f8, 4); if (w == 0xd503237fu) { key = fv; break; } } if (!key) key = (pcv & ~0xffull) | 1; }
             else key = (pcv & ~0xffull) | 2;
             unsigned h = (unsigned)((key * 0x9E3779B97F4A7C15ull) >> 46) & (SPN - 1); while (sp[h].n && sp[h].key != key) h = (h + 1) & (SPN - 1); sp[h].key = key; sp[h].n++; sp[h].el = el; steps += slice; if (steps >= maxm * 1000000ull) break; continue; }
@@ -121,7 +122,7 @@ int main(int argc, char **argv) {
     size_t off = 0, n; char *b = malloc(65536);
     while ((n = a64m_log_read(m, off, b, 65536)) > 0) { fwrite(b, 1, n, stdout); off += n; }
     fprintf(stderr, "final state %d, log %zu bytes\n", (int)st, off);
-    { A64 *c = a64m_cpu(m);   /* 0.4.133: where is the CPU when the run ends? (diagnostic, headless only) */
+    { A64 *c = a64m_cpu(m);   /* where is the CPU when the run ends? */
       fprintf(stderr, "[cpu] EL%d pc=0x%llx sp=0x%llx daif=0x%x idle=%d steps=%llu cnt_skip=%llu exceptions=%llu fiq=%llu irq_line=%d esr=0x%llx elr=0x%llx far=0x%llx\n", c->el, (unsigned long long)c->pc, (unsigned long long)c->sp, c->daif, (int)c->idle,
               (unsigned long long)c->steps, (unsigned long long)c->cnt_skip, (unsigned long long)c->exc_count, (unsigned long long)c->fiq_count, (int)c->irq_line, (unsigned long long)c->esr_el1, (unsigned long long)c->elr_el1, (unsigned long long)c->far_el1);
       if (c->hist_pc) { fprintf(stderr, "[hist] entries of pc 0x%llx by (lr, x1): other=%llu\n", (unsigned long long)c->hist_pc, (unsigned long long)c->hist_other); for (unsigned k = 0; k < c->hist_n; k++) fprintf(stderr, "[hist]  lr=%llx x1=%llx n=%llu\n", (unsigned long long)c->hist_lr[k], (unsigned long long)c->hist_x1[k], (unsigned long long)c->hist_cnt[k]); }
@@ -133,7 +134,7 @@ int main(int argc, char **argv) {
       if (c->exc0_valid) { fprintf(stderr, "[exc] regs at the first sync exception: sp=%llx", (unsigned long long)c->exc0_sp); for (int r = 0; r < 31; r++) fprintf(stderr, " x%d=%llx", r, (unsigned long long)c->exc0_x[r]); fprintf(stderr, "\n"); }
       if (c->trap_note[0]) fprintf(stderr, "[exc] trap note: %s\n", c->trap_note);
       { unsigned n = c->cr_n < 64 ? c->cr_n : 64, st = c->cr_n < 64 ? 0 : c->cr_n % 64; fprintf(stderr, "[bl] last %u bl call sites executed with interrupts unmasked (site->target, newest last):", n); for (unsigned k = 0; k < n; k++) { unsigned qq = (st + k) % 64; fprintf(stderr, " %llx>%llx", (unsigned long long)c->cr_pc[qq], (unsigned long long)c->cr_tg[qq]); } fprintf(stderr, "\n"); }
-        { /* 0.4.764 diagnostic (changes nothing): XN_PEEK="**9188628:140,77ff500:20" prints 64-bit words at kernel VA 0xfffffff0<hex> after the run; each leading '*' dereferences the value once first ("[peek] <spec> @<va>: <idx>=<word>..."); entries of runtime vtables are plain function pointers */
+        { /* XN_PEEK="**9188628:140,77ff500:20" prints 64-bit words at kernel VA 0xfffffff0<hex> after the run; each leading '*' dereferences the value once first ("[peek] <spec> @<va>: <idx>=<word>..."); entries of runtime vtables are plain function pointers */
           A64 *c7 = c; const char *pk = getenv("XN_PEEK");
           while (pk && *pk) { char sp[64]; size_t n = 0; while (*pk && *pk != ',' && n < 63) sp[n++] = *pk++; sp[n] = 0; if (*pk == ',') pk++;
             const char *q = sp; int der = 0; while (*q == '*') { der++; q++; } char *e; uint64_t va = 0xfffffff000000000ull | strtoull(q, &e, 16); unsigned cnt = *e == ':' ? (unsigned)strtoul(e + 1, NULL, 0) : 8; int ok = 1;
@@ -141,10 +142,10 @@ int main(int argc, char **argv) {
             fprintf(stderr, "[peek] %s @%llx:", sp, (unsigned long long)va); if (!ok) { fprintf(stderr, " unreadable\n"); continue; }
             for (unsigned z = 0; z < cnt; z++) { uint64_t pa8; uint8_t *q8; uint64_t v = 0; if (a64_virt_to_phys(c7, va + 8ull * z, &pa8) || !(q8 = a64m_ram_at(m, pa8, 8))) { fprintf(stderr, " %u=?", z); continue; } memcpy(&v, q8, 8); fprintf(stderr, " %u=%llx", z, (unsigned long long)v); }
             fprintf(stderr, "\n"); } }
-      { /* 0.4.196 diagnostic: which unknown SoC blocks the kernel touched (name reads/writes), to see whether the SEP mailbox block 'sep' (0x242400000) was ever accessed */
+      { /* which unknown SoC blocks the kernel touched (name reads/writes), to see whether the SEP mailbox block 'sep' (0x242400000) was ever accessed */
         static char us[6000]; int un = a64m_unknown_summary(m, us, sizeof us); fprintf(stderr, "[unk] %d touched blocks:%s\n", un, us);
       }
-      { /* 0.4.381: syscalls (SVC) and aborts from user mode (EL0) */
+      { /* syscalls (SVC) and aborts from user mode (EL0) */
         fprintf(stderr, "[el0] SVC count %u; first syscall numbers (x16@pc):", c->svc_n); for (unsigned q = 0; q < c->svc_n && q < 96; q++) fprintf(stderr, " %d@%llx", (int)c->svc_nr[q], (unsigned long long)(c->svc_pc[q] & 0xfffffffffull)); fprintf(stderr, "\n");
         if (c->el0r.ok || c->el0l_n) { fprintf(stderr, "[el0r] regs at the last EL0 abort:"); for (int q = 0; q < 31; q++) fprintf(stderr, " x%d=%llx", q, (unsigned long long)c->el0r.x[q]); fprintf(stderr, "\n[el0r] code at %llx (%s):", (unsigned long long)c->el0r.codeva, c->el0r.ok ? "readable" : "NOT readable"); for (int q = 0; q < 8; q++) fprintf(stderr, " %016llx", (unsigned long long)c->el0r.code[q]); fprintf(stderr, "\n"); }
         if (c->el0r.ok) fprintf(stderr, "[el0r] at the last abort: tpidr_el0=%llx tpidrro_el0=%llx tpidr_el1(thread)=%llx sp=%llx\n", (unsigned long long)c->el0r.tp0, (unsigned long long)c->el0r.tpro, (unsigned long long)c->el0r.tp1, (unsigned long long)c->el0r.sp);
@@ -157,7 +158,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[vmops] user VM operations of the last 4096 syscalls (nr(x0,x1,x2,x3)=ret[*x1]): mmap 197 / munmap 73 / mprotect 74 / mach vm_allocate -10 / deallocate -12 / protect -14 / map -15:"); for (unsigned q = c->svc_n > 4096 ? c->svc_n - 4096 : 0; q < c->svc_n; q++) { int nr = (int)c->svl_nr[q & 4095]; if (nr == 59 || nr == 244 || nr == 380 || nr == 1 || nr == 197 || nr == 73 || nr == 74 || nr == -10 || nr == -12 || nr == -14 || nr == -15) fprintf(stderr, " <%llx>%d(%llx,%llx,%llx,%llx)=%llx[%llx]", (unsigned long long)((c->svl_ttbr[q & 4095] >> 48) << 24 | ((c->svl_ttbr[q & 4095] >> 14) & 0xffffffull)), nr, (unsigned long long)c->svl_x0[q & 4095], (unsigned long long)c->svl_x1[q & 4095], (unsigned long long)c->svl_x2[q & 4095], (unsigned long long)c->svl_x3[q & 4095], (unsigned long long)c->svl_ret[q & 4095], (unsigned long long)c->svl_aux[q & 4095]); } fprintf(stderr, "\n");
         for (unsigned q = c->el0l_n > 8 ? c->el0l_n - 8 : 0; q < c->el0l_n; q++) fprintf(stderr, "[el0] LAST abort %u <%llx> step %llu esr=%x elr=%llx far=%llx x0=%llx x1=%llx sp=%llx\n", q, (unsigned long long)((c->el0l[q & 7].ttbr >> 48) << 24 | ((c->el0l[q & 7].ttbr >> 14) & 0xffffffull)), (unsigned long long)c->el0l[q & 7].steps, c->el0l[q & 7].esr, (unsigned long long)c->el0l[q & 7].elr, (unsigned long long)c->el0l[q & 7].far, (unsigned long long)c->el0l[q & 7].x0, (unsigned long long)c->el0l[q & 7].x1, (unsigned long long)c->el0l[q & 7].sp0);
         if (c->el0l_n) { char wb[900]; uint64_t sv = c->ttbr0_el1; unsigned li = (c->el0l_n - 1) & 7; c->ttbr0_el1 = c->el0l[li].ttbr; a64_walk_trace(c, c->el0l[li].far, wb, sizeof wb); c->ttbr0_el1 = sv; fprintf(stderr, "[el0w] 0.4.395 page-table walk of the last EL0 fault address under its own TTBR0 (0x%llx): %s\n", (unsigned long long)c->el0l[li].ttbr, wb); }
-        if (c->el0l_n) { unsigned li = (c->el0l[(c->el0l_n - 1) & 7].ttbr, (c->el0l_n - 1) & 7); uint64_t tt = c->el0l[li].ttbr, fv = c->el0l[li].far, tb = (tt & 0x0000FFFFFFFFFFFEull) & ~0x3full, d = 0; uint8_t *q; int okw = 1;
+        if (c->el0l_n) { unsigned li = (c->el0l_n - 1) & 7; uint64_t tt = c->el0l[li].ttbr, fv = c->el0l[li].far, tb = (tt & 0x0000FFFFFFFFFFFEull) & ~0x3full, d = 0; uint8_t *q; int okw = 1;
             for (int lv = 1; lv <= 2 && okw; lv++) { uint64_t idx = lv == 1 ? ((fv >> 36) & 7) : ((fv >> 25) & 2047); if (!(q = a64m_ram_at(m, tb + idx * 8, 8))) { okw = 0; break; } memcpy(&d, q, 8); tb = d & 0x0000FFFFFFFFC000ull; }
             if (okw) { unsigned i3 = (unsigned)((fv >> 14) & 2047); fprintf(stderr, "[el0w3] L3 table at phys 0x%llx, entries around index %u:", (unsigned long long)tb, i3); for (int k = -6; k <= 6; k++) { uint64_t e = 0; if ((q = a64m_ram_at(m, tb + (uint64_t)((int)i3 + k) * 8, 8))) memcpy(&e, q, 8); fprintf(stderr, " [%d]=%llx", (int)i3 + k, (unsigned long long)e); } fprintf(stderr, "\n"); } }
         if (c->ex_n) { fprintf(stderr, "[exc-calls] 0.4.397 first-called kernel bl targets since the last EL0 data abort (far=0x%llx), in order (%u):", (unsigned long long)c->ex_far, c->ex_n); for (unsigned q = 0; q < c->ex_n; q++) fprintf(stderr, " %llx", (unsigned long long)c->ex_list[q] & 0xfffffffffull); fprintf(stderr, "\n"); }
@@ -165,14 +166,14 @@ int main(int argc, char **argv) {
         if (c->ex_sn) { fprintf(stderr, "[exc-ret] 0.4.405 last 256 bl targets of that thread before its LAST return to EL0 (to 0x%llx, x0=%llx, %llu returns of that thread so far), newest last:", (unsigned long long)c->ex_sret, (unsigned long long)c->ex_sx0, (unsigned long long)c->ex_sn); for (unsigned q = c->ex_sri > 256 ? c->ex_sri - 256 : 0; q < c->ex_sri; q++) fprintf(stderr, " %llx", (unsigned long long)c->ex_sr[q & 255] & 0xfffffffffull); fprintf(stderr, "\n"); }
         for (unsigned q = c->wr_n > 512 ? c->wr_n - 512 : 0; q < c->wr_n; q++) { char tb[300]; size_t tn = 0; for (const char *z = c->wr_txt[q & 511]; *z && tn < 280; z++) { unsigned char ch = (unsigned char)*z; if (ch >= 32 && ch < 127) tb[tn++] = (char)ch; else tn += (size_t)snprintf(tb + tn, 8, "\\x%02x", ch); } tb[tn] = 0; fprintf(stderr, "[con-write] 0.4.406 write(fd %u) by TTBR0 0x%llx: \"%s\"\n", c->wr_fd[q & 511], (unsigned long long)c->wr_ttbr[q & 511], tb); }
         for (unsigned q = 0; q < c->exc_el0_n; q++) fprintf(stderr, "[el0] abort #%u step %llu esr=%x elr=%llx far=%llx x0=%llx x1=%llx sp_el0=%llx\n", q, (unsigned long long)c->exc_el0[q].steps, c->exc_el0[q].esr, (unsigned long long)c->exc_el0[q].elr, (unsigned long long)c->exc_el0[q].far, (unsigned long long)c->exc_el0[q].x0, (unsigned long long)c->exc_el0[q].x1, (unsigned long long)c->exc_el0[q].sp0); }
-      { /* 0.4.380 diagnostic: look for the kernel's panic log text in guest RAM ("panic(cpu N caller ...): <message>") - scan physical RAM in 1 MiB chunks */
+      { /* look for the kernel's panic log text in guest RAM ("panic(cpu N caller ...): <message>") - scan physical RAM in 1 MiB chunks */
         int hits = 0; for (uint64_t pa = 0x800000000ull; pa < 0x800000000ull + (3ull << 30) && hits < 3; pa += 0x100000) { uint8_t *q = a64m_ram_at(m, pa, 0x100000); if (!q) break;
           for (uint32_t o = 0; o + 12 < 0x100000 && hits < 3; o++) if (q[o] == 'p' && !memcmp(q + o, "panic(cpu ", 10)) { char sx[600]; int n = 0; while (n < 599 && o + n < 0x100000 && q[o + n] >= 9 && q[o + n] < 127) { sx[n] = (char)q[o + n]; n++; } sx[n] = 0; fprintf(stderr, "[ptext] phys %llx: %s\n", (unsigned long long)(pa + o), sx); hits++; } }
         if (!hits) fprintf(stderr, "[ptext] no 'panic(cpu ' text found in the first 3 GiB of RAM\n"); }
-      { /* 0.4.212 diagnostic: frame chain at the FIRST entry into panic() (0x7a44164), i.e. the code that triggered the first panic ("thread_invoke: preemption_level 1 ...") */
+      { /* frame chain at the FIRST entry into panic() (0x7a44164), i.e. the code that triggered the first panic ("thread_invoke: preemption_level 1 ...") */
         if (!c->snap_n) fprintf(stderr, "[pfirst] panic() was never entered\n");
         else { fprintf(stderr, "[pfirst] panic() first entered at step %llu: lr=%llx sp=%llx x0=%llx\n", (unsigned long long)c->snap_step, (unsigned long long)(c->snap_lr & 0xfffffffffull), (unsigned long long)c->snap_sp, (unsigned long long)c->snap_x0);
-          { /* 0.4.379: the first panic's x0 as text, and as a pointer to text */
+          { /* the first panic's x0 as text, and as a pointer to text */
             uint64_t cand[2] = { c->snap_x0, 0 }; uint64_t pa0, pv = 0; uint8_t *q0; if (!a64_virt_to_phys(c, c->snap_x0, &pa0) && (q0 = a64m_ram_at(m, pa0, 8))) { memcpy(&pv, q0, 8); cand[1] = pv; }
             for (int ci = 0; ci < 2; ci++) { uint64_t pq; uint8_t *qq; char sx[260]; if (cand[ci] > 0x1000 && !a64_virt_to_phys(c, cand[ci], &pq) && (qq = a64m_ram_at(m, pq, 256))) { int n = 0; while (n < 255 && qq[n] >= 9 && qq[n] < 127) { sx[n] = (char)qq[n]; n++; } sx[n] = 0; if (n >= 4) fprintf(stderr, "[pfirst] x0%s as text: \"%s\"\n", ci ? " -> pointer" : "", sx); } } }
           uint64_t fp = c->snap_fp;
@@ -180,7 +181,8 @@ int main(int argc, char **argv) {
             uint64_t t = 0xfffffff000000000ull | (lr & 0xfffffffffull); fprintf(stderr, "[pfirst] #%d lr %llx", d, (unsigned long long)(t & 0xfffffffffull));
             uint64_t pp; uint8_t *iq; uint32_t ins = 0; if (!a64_virt_to_phys(c, t - 4, &pp) && (iq = a64m_ram_at(m, pp, 4))) { memcpy(&ins, iq, 4); if ((ins >> 26) == 0x25) fprintf(stderr, " (bl %llx)", (unsigned long long)((t - 4 + (uint64_t)(((int64_t)(int32_t)(ins << 6) >> 6) * 4)) & 0xfffffffffull)); }
             int cnt = 0; for (uint64_t a = t - 0x300; a < t && cnt < 5; a += 4) { uint32_t i1 = 0, i2 = 0; uint64_t p1, p2; uint8_t *r1, *r2;
-              if (a64_virt_to_phys(c, a, &p1) || !(r1 = a64m_ram_at(m, p1, 4)) || a64_virt_to_phys(c, a + 4, &p2) || !(r2 = a64m_ram_at(m, p2, 4))) continue; memcpy(&i1, r1, 4); memcpy(&i2, r2, 4);
+              if (a64_virt_to_phys(c, a, &p1) || !(r1 = a64m_ram_at(m, p1, 4)) || a64_virt_to_phys(c, a + 4, &p2) || !(r2 = a64m_ram_at(m, p2, 4))) continue;
+              memcpy(&i1, r1, 4); memcpy(&i2, r2, 4);
               if ((i1 & 0x9f000000u) != 0x90000000u || (i2 & 0xff800000u) != 0x91000000u || ((i2 >> 5) & 31) != (i1 & 31)) continue;
               int64_t im = ((int64_t)(((i1 >> 5) & 0x7ffff) << 2 | ((i1 >> 29) & 3)) << 43) >> 43; uint64_t tg = ((a & ~0xfffull) + (uint64_t)(im << 12)) + ((i2 >> 10) & 0xfff);
               uint64_t sp; uint8_t *sq; char buf[64]; if (a64_virt_to_phys(c, tg, &sp) || !(sq = a64m_ram_at(m, sp, 60))) continue; memcpy(buf, sq, 60); buf[60] = 0;
@@ -196,7 +198,7 @@ int main(int argc, char **argv) {
       fprintf(stderr, "[ans-trace] 0.4.417 accesses to ans / sart-ans blocks (r|w physical+offset=value@pc, xN = N identical repeats):%s\n", a64m_ans_trace());
       { unsigned n = c->nw_n < 96 ? c->nw_n : 96, st = c->nw_n < 96 ? 0 : c->nw_n % 96; fprintf(stderr, "[new] %u instructions executed for the first time in total; the last %u (pc@step/1e6, newest last):", c->nw_n, n); for (unsigned k = 0; k < n; k++) { unsigned qq = (st + k) % 96; fprintf(stderr, " %llx@%llu", (unsigned long long)c->nw_pc[qq], (unsigned long long)(c->nw_step[qq] / 1000000)); } fprintf(stderr, "\n"); for (unsigned k = n > 6 ? n - 6 : 0; k < n; k++) { unsigned qq = (st + k) % 96; fprintf(stderr, "[new] regs at new pc %llx: x0=%llx x1=%llx lr=%llx\n", (unsigned long long)c->nw_pc[qq], (unsigned long long)c->nw_x0[qq], (unsigned long long)c->nw_x1[qq], (unsigned long long)c->nw_lr[qq]); } }
       fprintf(stderr, "[cpu] last pcs:"); for (unsigned k = 0; k < 24; k++) fprintf(stderr, " 0x%llx", (unsigned long long)c->pc_hist[(c->pc_hist_i + A64_PC_HIST - 24 + k) % A64_PC_HIST]); fprintf(stderr, "\n");
-      fprintf(stderr, "[cpu] x9..x29:"); for (int k = 9; k < 30; k++) fprintf(stderr, " %llx", (unsigned long long)c->x[k]); fprintf(stderr, "\n");   /* 0.4.281 */
+      fprintf(stderr, "[cpu] x9..x29:"); for (int k = 9; k < 30; k++) fprintf(stderr, " %llx", (unsigned long long)c->x[k]); fprintf(stderr, "\n");   
       fprintf(stderr, "[cpu] x0..x8:"); for (int k = 0; k < 9; k++) fprintf(stderr, " %llx", (unsigned long long)c->x[k]); fprintf(stderr, " lr=%llx ttbr0=%llx ttbr1=%llx tpidr_el0=%llx\n", (unsigned long long)c->x[30], (unsigned long long)c->ttbr0_el1, (unsigned long long)c->ttbr1_el1, (unsigned long long)c->tpidr_el0); }
     return 0;
 }

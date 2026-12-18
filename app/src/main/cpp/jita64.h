@@ -118,7 +118,7 @@ static void a_miss(JA *x, int kind, int a1, int a2) {   /* kind 0: b.cond a1; 1:
     (void)a2;
     x->miss[x->nmiss].at = at; x->miss[x->nmiss].pend = x->pend; x->miss[x->nmiss].ppc = x->cur_ppc; x->miss[x->nmiss].w = x->cur_w; x->miss[x->nmiss].ret = 0; x->nmiss++;
 }
-/* 0.4.762: a 64-bit constant (host pointer) loaded from a literal pool emitted after the block: one `ldr x,=lit` instead of up to four mov/movk */
+/* a 64-bit constant (host pointer) loaded from a literal pool emitted after the block: one `ldr x,=lit` instead of up to four mov/movk */
 static void a_ldlit(JA *x, int rt, uint64_t v) {
     if (x->nlit >= 4 || x->c->nolit) { a_movi(&x->a, rt, v); return; }
     x->lit_at[x->nlit] = ahere(&x->a); x->lit_v[x->nlit++] = v; ae(&x->a, 0x58000000u | (uint32_t)rt);
@@ -166,7 +166,7 @@ static uint32_t a_fields(uint32_t w, int rd, int rn, int rm) {
 /* rax-style input: x0 = guest virtual (or physical) address; result x8 = host pointer. Clobbers x1-x10, x16, x17. */
 static void a_tlb(JA *x, unsigned n, int wr) {
     JAA *a = &x->a;
-    if (x->mmu && !x->nw && !x->c->nofast) {   /* 0.4.760 fast path: tag compare + one add (see jitx86.h) */
+    if (x->mmu && !x->nw && !x->c->nofast) {   /*  fast path: tag compare + one add (see jitx86.h) */
         a_lsr(a, 1, 0, 12); a_ubfxw(a, 2, 1, 0, 8);
         a_movz(a, 3, 0x8000, 3); a_orrr(a, 3, 3, 1);                                                          /* tag = (va>>12) | 1<<63 */
         a_addoff(a, 4, (uint32_t)offsetof(A64, tlb_tag)); ae(a, 0xF8627885u);                               /* ldr x5,[x4,x2,lsl#3] */
@@ -276,7 +276,7 @@ static int ja_emit(JA *x, const JBlk *b, unsigned n) {
     a_ldlit(x, 1, (uint64_t)(uintptr_t)x->vc); ae(a, 0xF9400021u);   /* ldr x1,[x1] */
     a_ldrx(a, 2, (b->pc >> 63) ? AO_VERH : AO_VER); a_cmpr(a, 1, 2); x->ex[x->nex++] = a_bcc(a, AC_NE);
     a_ldrx(a, 1, AO_STEPS); a_movi(a, 3, n); a_addr(a, 1, 1, 3); a_ldrx(a, 2, AO_LIM); a_cmpr(a, 1, 2); x->ex[x->nex++] = a_bcc(a, AC_HI);   /* steps + n <= jit_lim */
-    if (!x->c->nohist) {   /* 0.4.762: nohist (default; XN_PCHIST=1 turns it off) drops the per-block diagnostics (block counter + pc history ring) */
+    if (!x->c->nohist) {   /* nohist (default; XN_PCHIST=1 turns it off) drops the per-block diagnostics (block counter + pc history ring) */
     a_ldrx(a, 1, AO_DN); a_addi(a, 1, 1, 1); a_strx(a, 1, AO_DN);                                                                          /* jit_dn++ */
     a_mem(a, 2, 1, 1, AO_HISTI); a_addi(a, 2, 1, 1); a_mem(a, 2, 0, 2, AO_HISTI); ae(a, 0x12002C21u);                                       /* w1 = i; i++ ; and w1,w1,#4095 */
     a_movi(a, 3, b->pc); a_addoff(a, 4, AO_HIST); ae(a, 0xF8217883u);                                                           /* str x3,[x4,x1,lsl#3] */
@@ -398,7 +398,7 @@ static int ja_emit(JA *x, const JBlk *b, unsigned n) {
         case K_BR:
             if (x->cur_ppc == x->wpc[0] || x->cur_ppc == x->wpc[1] || x->cur_ppc == x->wpc[2] || x->cur_ppc == x->wpc[3]) goto gen_op;
             ga_ld(x, 0, o->rn, 0);
-            if (o->a1 == 2 && x->hk) {   /* diagnostic ring of RETs */
+            if (o->a1 == 2 && x->hk) {   /* ring of RETs */
                 a_mem(a, 2, 1, 6, (uint32_t)offsetof(A64, ret_i));
                 ae(a, 0x120020C1u);                                                /* and w1,w6,#511 */
                 a_addoff(a, 4, (uint32_t)offsetof(A64, ret_pc)); a_movi(a, 2, x->cur_ppc); ae(a, 0xF8217882u);   /* str x2,[x4,x1,lsl#3] */
@@ -407,7 +407,7 @@ static int ja_emit(JA *x, const JBlk *b, unsigned n) {
             }
             if (o->a1 == 1) { a_movi(a, 1, x->cur_ppc + 4); a_strx(a, 1, AO_X(30)); }
             a_strx(a, 0, AO_PC); a_flush_steps(x, 1);
-            /* 0.4.759 inline cache (see jitx86.h): hit = branch into the successor's body */
+            /*  inline cache (see jitx86.h): hit = branch into the successor's body */
             ae(a, 0xD342FC01u); ae(a, 0x92402421u);                 /* lsr x1,x0,#2 ; and x1,x1,#1023 */
             a_addoff(a, 2, (uint32_t)offsetof(A64, icb)); ae(a, 0x8B011042u);   /* add x2,x2,x1,lsl#4 */
             ae(a, 0xA9401043u); ae(a, 0xEB00007Fu);                 /* ldp x3,x4,[x2] ; cmp x3,x0 */

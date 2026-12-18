@@ -61,12 +61,12 @@ JNI(jlong, createRaw)(JNIEnv *env, jclass, jbyteArray image) {
 /* Experimental: tries to boot the kernelcache inside an IPSW (zip) given as a file descriptor.
  * Always returns a machine whose log tells what happened; it may already be in the FAULT state. */
 static int fd_read(void *ud, uint64_t off, void *buf, size_t len);
-/* 0.4.355: a native crash while preparing the attempt (e.g. an IPSW of another device/iOS whose layout the code did not expect) must not kill the app.
+/* a native crash while preparing the attempt (e.g. an IPSW of another device/iOS whose layout the code did not expect) must not kill the app.
    The fault is caught, reported with the last boot-log line and the creation fails cleanly. This hides nothing: the message says it is a crash. */
 static sigjmp_buf g_jb; static volatile sig_atomic_t g_guard = 0; static volatile uintptr_t g_fault_addr = 0; static std::string g_create_err;
 static void segv_h(int sig, siginfo_t *si, void *) { if (g_guard) { g_fault_addr = (uintptr_t)si->si_addr; g_guard = 0; siglongjmp(g_jb, sig); } signal(sig, SIG_DFL); raise(sig); }
 JNI(jlong, createIpswAttempt)(JNIEnv *, jclass, jint fd, jlong size) {
-    /* 0.4.779: the machine keeps this reader for its whole life (the IPSW'S OS dmg is read lazily while the guest runs: XN_ROOTFS), but the Java side closes its
+    /* the machine keeps this reader for its whole life (the IPSW'S OS dmg is read lazily while the guest runs: XN_ROOTFS), but the Java side closes its
        ParcelFileDescriptor right after this call and the old local `int f` was a dangling pointer. Own a duplicate of the descriptor in a static slot instead
        (replaced at the next attempt; the previous machine is destroyed before a new one is started). */
     static int *s_fdp = nullptr; if (s_fdp) { close(*s_fdp); delete s_fdp; s_fdp = nullptr; }
@@ -106,7 +106,7 @@ JNI(jstring, readLogKind)(JNIEnv *env, jclass, jlong h, jint kind, jintArray off
 JNI(jstring, readLog)(JNIEnv *env, jclass c, jlong h, jintArray offset) { return Java_com_xnuron_app_Native_readLogKind(env, c, h, 0, offset); }
 
 /* Copies the guest framebuffer into pixels[w*h] (ARGB), w x h = the video size setting (default 540x960). Returns frame counter or -1.
-   0.4.51: the IPSW attempt's video is w x h; the demo machine's 270x480 display is scaled to it (nearest neighbour). 0.4.85: the size is a setting. */
+   the IPSW attempt's video is w x h; the demo machine's 270x480 display is scaled to it (nearest neighbour). the size is a setting. */
 JNI(jlong, frame)(JNIEnv *env, jclass, jlong h, jintArray pixels) {
     A64Machine *m = reinterpret_cast<A64Machine *>(h);
     const int W = a64m_video_w(), H = a64m_video_h();
@@ -127,7 +127,7 @@ JNI(jlong, frame)(JNIEnv *env, jclass, jlong h, jintArray pixels) {
 }
 JNI(jint, fbWidth)(JNIEnv *, jclass) { return a64m_video_w(); }
 JNI(jint, fbHeight)(JNIEnv *, jclass) { return a64m_video_h(); }
-JNI(void, setRootfs)(JNIEnv *, jclass, jboolean on) { if (on) { setenv("XN_ROOTFS", "1", 1); setenv("XN_NOUSB", "1", 1); } else { unsetenv("XN_ROOTFS"); unsetenv("XN_NOUSB"); } }   /* 0.4.778: full APFS rootfs instead of the restore ramdisk (boot-args rd=disk0s2s1) */
+JNI(void, setRootfs)(JNIEnv *, jclass, jboolean on) { if (on) { setenv("XN_ROOTFS", "1", 1); setenv("XN_NOUSB", "1", 1); } else { unsetenv("XN_ROOTFS"); unsetenv("XN_NOUSB"); } }   /* full APFS rootfs instead of the restore ramdisk (boot-args rd=disk0s2s1) */
 JNI(void, setEngine)(JNIEnv *, jclass, jint mode) { if (mode == 1) setenv("XN_NONAT", "1", 1); else unsetenv("XN_NONAT"); if (mode == 2) setenv("XN_NOJIT", "1", 1); else unsetenv("XN_NOJIT"); }
 JNI(void, setVideoSize)(JNIEnv *, jclass, jint w, jint h) { a64m_set_video_size(w, h); }
 

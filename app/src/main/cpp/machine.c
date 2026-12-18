@@ -20,17 +20,17 @@ struct A64Machine {
     A64MState state;
     pthread_mutex_t lock;
     char *slog[3]; size_t slen[3];
-    /* 0.4.137: collapsing of identical consecutive GUEST output lines (the kernel's AppleT8015TempSensor timeout line fills the 1 MiB log): complete lines are held until the newline */
+    /* collapsing of identical consecutive GUEST output lines (the kernel's AppleT8015TempSensor timeout line fills the 1 MiB log): complete lines are held until the newline */
     bool collapse; char gl_cur[600], gl_prev[600]; size_t gl_n, gl_pn; bool gl_pv; unsigned gl_rep;
     Fb fb; Touch touch;
     struct { uint64_t pa; uint32_t w, h, rowbytes; uint64_t sum; int64_t frame; } vid;   /* boot_args.Video framebuffer (IPSW attempt), read-only for the UI */
     uint64_t entry;
-    bool reported_end; bool stop_dumped;   /* 0.4.71: the full stop report was already printed by the stuck-loop path */
+    bool reported_end; bool stop_dumped;   /* the full stop report was already printed by the stuck-loop path */
     bool raw, attempt;
     unsigned impl_n; unsigned impl_key[96]; uint64_t impl_val[96]; unsigned char impl_seen[96]; uint64_t pmin, pmax, calm_exc; unsigned calm;   /* stuck-loop detector (attempt machines only) */
     uint64_t virt_base, phys_base;
     struct S5l { void *m; uint32_t r[0x40]; } s5l[3]; unsigned s5l_n;
-    struct { uint64_t hdr_pa, buf_pa; uint32_t size, last; uint64_t next; int found; } mb;   /* 0.4.66: kernel message buffer (msgbuf) mirror */
+    struct { uint64_t hdr_pa, buf_pa; uint32_t size, last; uint64_t next; int found; } mb;   /* kernel message buffer (msgbuf) mirror */
 };
 
 /* ----------------------------------------------------------------- log */
@@ -60,11 +60,13 @@ static void guest_line_done(A64Machine *m, bool nl) {   /* lock held; gl_cur hol
 static char g_pmp_tr[6000]; static size_t g_pmp_trn; static int g_pmp_trc;
 const char *a64m_pmp_print_trace(void) { return g_pmp_tr; }
 static void pmp_trace_line(A64Machine *m) {
-    if (g_pmp_trc >= 14 || g_pmp_trn > sizeof g_pmp_tr - 400) return; g_pmp_trc++;
+    if (g_pmp_trc >= 14 || g_pmp_trn > sizeof g_pmp_tr - 400) return;
+    g_pmp_trc++;
     g_pmp_trn += (size_t)snprintf(g_pmp_tr + g_pmp_trn, sizeof g_pmp_tr - g_pmp_trn, "[pmpprint] \"%.60s\" pc=%llx lr=%llx chain:", m->gl_cur, (unsigned long long)(m->cpu.pc & 0xfffffffffull), (unsigned long long)(m->cpu.x[30] & 0xfffffffffull));
     uint64_t fp = m->cpu.x[29];
     for (int d = 0; d < 14 && fp > 0xffffffe000000000ull; d++) { uint64_t pa, nf, lr; uint8_t *q;
-        if (a64_virt_to_phys(&m->cpu, fp, &pa) || !(q = a64m_ram_at(m, pa, 16))) break; memcpy(&nf, q, 8); memcpy(&lr, q + 8, 8);
+        if (a64_virt_to_phys(&m->cpu, fp, &pa) || !(q = a64m_ram_at(m, pa, 16))) break;
+        memcpy(&nf, q, 8); memcpy(&lr, q + 8, 8);
         g_pmp_trn += (size_t)snprintf(g_pmp_tr + g_pmp_trn, sizeof g_pmp_tr - g_pmp_trn, " %llx", (unsigned long long)(lr & 0xfffffffffull)); fp = nf; }
     g_pmp_trn += (size_t)snprintf(g_pmp_tr + g_pmp_trn, sizeof g_pmp_tr - g_pmp_trn, "\n");
 }
@@ -84,7 +86,8 @@ void a64m_log_flush(A64Machine *m) { pthread_mutex_lock(&m->lock); if (m->collap
 static void log_raw(A64Machine *m, const char *s, size_t n) { log_raw_k(m, s, n, 1); }   /* guest output */
 void a64m_log(A64Machine *m, const char *fmt, ...) {
     char b[2048]; va_list ap; va_start(ap, fmt); int n = vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    if (n < 0) return; if ((size_t)n >= sizeof b) n = sizeof b - 1;
+    if (n < 0) return;
+    if ((size_t)n >= sizeof b) n = sizeof b - 1;
     log_raw_k(m, b, (size_t)n, 2);
 }
 size_t a64m_log_read_kind(A64Machine *m, int kind, size_t off, char *buf, size_t cap) {
@@ -131,48 +134,49 @@ int a64m_add_s5l_uart(A64Machine *m, uint64_t pa, uint64_t size) {
 /* MODELLED placeholder for an SoC register block whose real behaviour is unknown: reads return 0, writes are ignored, and every access (first 40) is logged so the
  * stop report shows exactly what the kernel touches. This is an assumption, not hardware knowledge. */
 static struct Unk { A64Machine *m; int is_i2c, is_dart, is_spmi, is_aic; uint32_t sp_fifo[16]; unsigned sp_n, sp_irq; uint32_t sp_en[8]; uint32_t aic_pend[16], aic_mask[16]; uint16_t aw_off[128]; uint32_t aw_or[128], aw_n[128]; int aw_cnt; uint32_t i2c_st; uint64_t ts_base[16]; int ts_n; uint64_t ts_off[160], ts_val[160]; int ts_rn; unsigned n, cap; char label[44]; uint64_t pa; uint64_t rv_off[16], rv_val[16]; int rv_n; unsigned reads, writes; uint64_t last_off; int rb; uint32_t rbv[1024]; int ps_n; uint64_t ps_off[512]; uint32_t ps_val[512]; int ps; int lk_n; uint64_t lk_w[8], lk_r[8]; uint32_t lk_v[8]; int lk_set[8]; char ac[170]; int asc, asc_mb; } g_unk[360]; static int g_unk_n;
-/* 0.4.234 MODELLED (ASSUMPTION, PLACEHOLDER): minimal interrupt controller for the DeviceTree node "aic" (aic,t8020, reg 0x23b100000). Register layout taken from the PUBLIC Linux (Asahi) driver of the first-generation Apple AIC, NOT verified on this chip: EVENT +0x2004 (read: lowest pending unmasked interrupt as (1<<16)|number, acknowledged; 0 = none), MASK_SET +0x4100.., MASK_CLR +0x4180.. (one bit per interrupt, 32 per word), everything starts masked. No priorities, no target CPU, no IPIs, no software interrupts. The CPU's IRQ input is the OR of pending&~mask. */
-static uint32_t g_aic_clr[16];   /* 0.4.477 diagnostic: every interrupt number the kernel ever unmasked */
+/*  MODELLED (ASSUMPTION, PLACEHOLDER): minimal interrupt controller for the DeviceTree node "aic" (aic,t8020, reg 0x23b100000). Register layout taken from the PUBLIC Linux (Asahi) driver of the first-generation Apple AIC, NOT verified on this chip: EVENT +0x2004 (read: lowest pending unmasked interrupt as (1<<16)|number, acknowledged; 0 = none), MASK_SET +0x4100.., MASK_CLR +0x4180.. (one bit per interrupt, 32 per word), everything starts masked. No priorities, no target CPU, no IPIs, no software interrupts. The CPU's IRQ input is the OR of pending&~mask. */
+static uint32_t g_aic_clr[16];   /* every interrupt number the kernel ever unmasked */
 static void aic_update(struct Unk *d) { int any = 0; for (int i = 0; i < 16; i++) if (d->aic_pend[i] & ~d->aic_mask[i]) any = 1; d->m->cpu.irq_line = any ? true : false; }
 static struct Unk *aic_of(A64Machine *m);
-/* 0.4.96: ring of the last 24 reads from unknown blocks (the memory-controller block at 0x200000000, polled millions of times, is left out) - shows which register was read right before a panic */
-static struct { A64Machine *m; char label[44]; uint64_t off, val; } g_rr[24]; static unsigned g_rr_n;
-static struct { char w; uint64_t off, v; } g_tsr[60]; static unsigned g_tsn;   /* 0.4.149 diagnostic: ring of the LAST accesses inside any temperature sensor window (offset from the start of the pmgr block) */
+/* ring of the last 24 reads from unknown blocks (the memory-controller block at 0x200000000, polled millions of times, is left out) - shows which register was read right before a panic */
+static struct { A64Machine *m; char label[80]; uint64_t off, val; } g_rr[24]; static unsigned g_rr_n;
+static struct { char w; uint64_t off, v; } g_tsr[60]; static unsigned g_tsn;   /* ring of the LAST accesses inside any temperature sensor window (offset from the start of the pmgr block) */
 static void ts_trace(struct Unk *d, int w, uint64_t off, uint64_t v) { for (int k = 0; k < d->ts_n; k++) { uint64_t r = off - d->ts_base[k]; if (r < 0x34000) { unsigned i = g_tsn++ % 60; g_tsr[i].w = w ? 'w' : 'r'; g_tsr[i].off = off; g_tsr[i].v = v; break; } } }
 const char *a64m_tempsensor_trace(void) { static char b[2600]; size_t l = 0; b[0] = 0; unsigned n = g_tsn < 60 ? g_tsn : 60, st = g_tsn < 60 ? 0 : g_tsn % 60; for (unsigned k = 0; k < n && l < sizeof b - 40; k++) { unsigned i = (st + k) % 60; l += (size_t)snprintf(b + l, sizeof b - l, " %c+0x%llx=0x%llx", g_tsr[i].w, (unsigned long long)g_tsr[i].off, (unsigned long long)g_tsr[i].v); } return b; }
-/* 0.4.217 diagnostic: ring of the LAST 80 accesses to blocks whose DeviceTree name contains "i2c" (which register starts a transaction, what the poll loop reads) */
+/* ring of the LAST 80 accesses to blocks whose DeviceTree name contains "i2c" (which register starts a transaction, what the poll loop reads) */
 static struct { char w, lab[12]; uint64_t off, v; } g_i2r[300]; static unsigned g_i2n;
 static void i2_trace(struct Unk *d, int w, uint64_t off, uint64_t v) { if (!strstr(d->label, "aes")) return; unsigned i = g_i2n++ % 300; g_i2r[i].w = (char)(w ? 'w' : 'r'); snprintf(g_i2r[i].lab, sizeof g_i2r[i].lab, "%.10s", d->label + 1); g_i2r[i].off = off; g_i2r[i].v = v; }
 const char *a64m_i2c_trace(void) { static char b[13000]; size_t l = 0; b[0] = 0; unsigned n = g_i2n < 300 ? g_i2n : 300, st = g_i2n < 300 ? 0 : g_i2n % 300; for (unsigned k = 0; k < n && l < sizeof b - 50; k++) { unsigned i = (st + k) % 300; l += (size_t)snprintf(b + l, sizeof b - l, " %s:%c+0x%llx=0x%llx", g_i2r[i].lab, g_i2r[i].w, (unsigned long long)g_i2r[i].off, (unsigned long long)g_i2r[i].v); } return b; }
-/* 0.4.417 diagnostic: trace of the accesses to the ANS2 / sart-ans blocks (the NAND/NVMe coprocessor path): first 700 distinct consecutive accesses with PC; identical repeats (polling) are counted, not stored */
-static struct { char w; uint64_t pa, off, v, pc; unsigned rep; } g_an[1200]; static unsigned g_ann; static uint64_t g_an_pa[24]; static unsigned g_an_c[24];   /* 0.4.472: at most 48 stored entries per block */
+/* trace of the accesses to the ANS2 / sart-ans blocks (the NAND/NVMe coprocessor path): first 700 distinct consecutive accesses with PC; identical repeats (polling) are counted, not stored */
+static struct { char w; uint64_t pa, off, v, pc; unsigned rep; } g_an[1200]; static unsigned g_ann; static uint64_t g_an_pa[24]; static unsigned g_an_c[24];   /* at most 48 stored entries per block */
 static void an_trace(struct Unk *d, int w, uint64_t off, uint64_t v) { if (!strstr(d->label, "ans") && !strstr(d->label, "pmp")) return; if (g_ann && g_an[g_ann - 1].w == (char)w && g_an[g_ann - 1].pa == d->pa && g_an[g_ann - 1].off == off && g_an[g_ann - 1].v == v) { g_an[g_ann - 1].rep++; return; } if (g_ann >= 1200) return; { int q = 0; while (q < 24 && g_an_c[q] && g_an_pa[q] != d->pa) q++; if (q >= 24) return; if (!g_an_c[q]) { g_an_pa[q] = d->pa; } if (g_an_c[q] >= 48) return; g_an_c[q]++; } g_an[g_ann].w = (char)(w ? 'w' : 'r'); g_an[g_ann].pa = d->pa; g_an[g_ann].off = off; g_an[g_ann].v = v; g_an[g_ann].pc = d->m->cpu.pc; g_an[g_ann].rep = 0; g_ann++; }
 const char *a64m_ans_trace(void) { static char b[100000]; size_t l = 0; b[0] = 0; for (unsigned k = 0; k < g_ann && l < sizeof b - 90; k++) { l += (size_t)snprintf(b + l, sizeof b - l, " %c%llx+%llx=%llx@%llx", g_an[k].w, (unsigned long long)g_an[k].pa, (unsigned long long)g_an[k].off, (unsigned long long)g_an[k].v, (unsigned long long)g_an[k].pc & 0xfffffffffull); if (g_an[k].rep) l += (size_t)snprintf(b + l, sizeof b - l, "x%u", g_an[k].rep + 1); } return b; }
 
-/* 0.4.478 MODELLED (ASSUMPTION): the IOP side of an Apple "ASC" mailbox, used for coprocessors whose firmware (embedded in the kernelcache) we do NOT execute (PMP first). NOT real firmware: a scripted RTKit management endpoint (ep0) after the public Asahi Linux RTKit documentation. Register layout READ FROM THE KERNEL's own code (0.4.474): mailbox block = ASC base + 0x8000; +0x8108 A2I control, +0x810c I2A control (bit0 enable, bit16 full, bit17 empty, bits 20..23 entry count), +0x8800/+0x8808 A2I_SEND (16 bytes), +0x8830/+0x8838 I2A_RECV (16 bytes, pop on the 2nd word; its high half carries the count field, the kernel loops on it). CPU_CONTROL = ASC base + 0x44, bit 4 = run (Asahi docs + the kernel writes 0x10 there). The firmware's own endpoint list / protocol version are UNKNOWN here: the values used are PLACEHOLDERS and every message is logged. */
+/*  MODELLED (ASSUMPTION): the IOP side of an Apple "ASC" mailbox, used for coprocessors whose firmware (embedded in the kernelcache) we do NOT execute (PMP first). NOT real firmware: a scripted RTKit management endpoint (ep0) after the public Asahi Linux RTKit documentation. Register layout READ FROM THE KERNEL's own code (): mailbox block = ASC base + 0x8000; +0x8108 A2I control, +0x810c I2A control (bit0 enable, bit16 full, bit17 empty, bits 20..23 entry count), +0x8800/+0x8808 A2I_SEND (16 bytes), +0x8830/+0x8838 I2A_RECV (16 bytes, pop on the 2nd word; its high half carries the count field, the kernel loops on it). CPU_CONTROL = ASC base + 0x44, bit 4 = run (Asahi docs + the kernel writes 0x10 there). The firmware's own endpoint list / protocol version are UNKNOWN here: the values used are PLACEHOLDERS and every message is logged. */
 static struct Asc { int used; A64Machine *m; uint64_t cpu_pa; unsigned irq; char tag[8]; int run, en_a, en_i; unsigned qn; uint64_t q[16][2]; uint64_t a0, a1; unsigned stage; uint64_t epmap; unsigned app_stage; struct { char dir; uint64_t m0, m1; } lg[96]; unsigned lgn; } g_asc[4];
 static void asc_log(struct Asc *a, char dir, uint64_t m0, uint64_t m1) { if (a->lgn < 96) { a->lg[a->lgn].dir = dir; a->lg[a->lgn].m0 = m0; a->lg[a->lgn].m1 = m1; a->lgn++; } }
 static void asc_push(struct Asc *a, uint64_t m0, uint64_t m1) { if (a->qn < 16) { a->q[a->qn][0] = m0; a->q[a->qn][1] = m1; a->qn++; asc_log(a, 'I', m0, m1); a64m_aic_raise(a->m, a->irq); } }
 static void asc_ap_msg(struct Asc *a, uint64_t m0, uint64_t m1) {
     asc_log(a, 'A', m0, m1);
     unsigned ep = (unsigned)(m1 & 0xff), ty = (unsigned)((m0 >> 52) & 0xff);
-    if (ep == 0 && ty == 2 && a->stage == 1 && (m0 & 0xffffffffu) == 0x0badffffu) { a->stage = 3; }   /* the kernel's own answer to an unacceptable version range (0.4.478 log: 0x0badffff) */
-    else if (ep == 0 && ty == 2 && a->stage == 1) { a->stage = 2; asc_push(a, (8ull << 52) | (a->epmap ? a->epmap : 0xdfu), 0); }   /* 0.4.531: ep0..4 plus ep6, ep7. DERIVED FROM KERNEL CODE (0x82edd1c, name builder): an endpoint index k >= 6 becomes the nub '<role>Endpoint<k-5>' (k=6 -> 'Endpoint1'); the plist matches ApplePMP on PMPEndpoint1 / PMPEndpoint2. Which endpoints the real PMP firmware advertises is UNKNOWN: ASSUMPTION */   /* 0.4.525: the kernel's EPMAP handler (0x82f4858) takes ONE message whose low 52 bits are the endpoint bitmap (bit 0 must be set, REQUIRE status==4, a second EPMAP panics). EXPERIMENT/PLACEHOLDER: ep0..4 plus 32,33 (0x20,0x21: guess for PMPEndpoint1/2) */   /* 0.4.523 EXPERIMENT: group 0 is no longer flagged LAST; group 1 follows (below) */   /* HELLO_ACK -> EPMAP, last: ep0 + the standard RTKit system endpoints 1..4 (crashlog, syslog, debug, ioreport per the public Asahi docs): PLACEHOLDER, the real PMP firmware's list is UNKNOWN. 0.4.484: with {ep0} only the kernel answered DONE and then stayed silent */
-    else if (ep == 0 && ty == 8 && a->stage == 2) { a->stage = 4; asc_push(a, (7ull << 52) | 0x20u, 0); }   /* AP's EPMAP reply (DONE) seen -> EXPERIMENT 0.4.487: announce 'IOP power state ON (0x20)' unsolicited (the 0.4.486 log shows the kernel started endpoints 1..4 and then waited; the kernel's power-state code (0x82f4b18) accepts state 0x20); PLACEHOLDER */
+    if (ep == 0 && ty == 2 && a->stage == 1 && (m0 & 0xffffffffu) == 0x0badffffu) { a->stage = 3; }   /* the kernel's own answer to an unacceptable version range ( log: 0x0badffff) */
+    else if (ep == 0 && ty == 2 && a->stage == 1) { a->stage = 2; asc_push(a, (8ull << 52) | (a->epmap ? a->epmap : 0xdfu), 0); }   /* ep0..4 plus ep6, ep7. DERIVED FROM KERNEL CODE (0x82edd1c, name builder): an endpoint index k >= 6 becomes the nub '<role>Endpoint<k-5>' (k=6 -> 'Endpoint1'); the plist matches ApplePMP on PMPEndpoint1 / PMPEndpoint2. Which endpoints the real PMP firmware advertises is UNKNOWN: ASSUMPTION */   /* the kernel's EPMAP handler (0x82f4858) takes ONE message whose low 52 bits are the endpoint bitmap (bit 0 must be set, REQUIRE status==4, a second EPMAP panics). EXPERIMENT/PLACEHOLDER: ep0..4 plus 32,33 (0x20,0x21: guess for PMPEndpoint1/2) */   /* group 0 is no longer flagged LAST; group 1 follows (below) */   /* HELLO_ACK -> EPMAP, last: ep0 + the standard RTKit system endpoints 1..4 (crashlog, syslog, debug, ioreport per the public Asahi docs): PLACEHOLDER, the real PMP firmware's list is UNKNOWN. with {ep0} only the kernel answered DONE and then stayed silent */
+    else if (ep == 0 && ty == 8 && a->stage == 2) { a->stage = 4; asc_push(a, (7ull << 52) | 0x20u, 0); }   /* AP's EPMAP reply (DONE) seen -> EXPERIMENT announce 'IOP power state ON (0x20)' unsolicited (the  log shows the kernel started endpoints 1..4 and then waited; the kernel's power-state code (0x82f4b18) accepts state 0x20); PLACEHOLDER */
     else if (ep == 0 && ty == 0xb) asc_push(a, (0xbull << 52) | (m0 & 0xffffffffu), 0);   /* AP power state (type 0xb) -> echo it back as type 0xb: the kernel's dispatcher (0x82f3e84: jump table on bits 55:52) sends type 0xb to the handler at 0x82f3f20, which stores the low 32 bits at object+232 and wakes the sleeper (_setPowerStateGuardEntryGated). ASSUMPTION: this is the acknowledgement it waits for */
-    else if (ep == 0 && ty == 5 && !strcmp(a->tag, "PMP") && ((m0 >> 32) & 0xff) == 6 && a->app_stage == 0) { a->app_stage = 1; asc_push(a, 0, 6); }   /* 0.4.593 MODELLED (ASSUMPTION, PLACEHOLDER; NOT the PMP firmware): the kernel started endpoint 6 (PMPEndpoint1). ApplePMP's message handler (0x89a6a2c, jump table 0x89a74c4, type = bits 55:52) treats a type-0 message as "IOP describes its shared memory": size in 4K pages = bits 45:20, bits 10:8 = number of extra arrays, bit 11 = flag, bits 3:0 = version-like field. The REAL values are UNKNOWN (they come from the firmware we do not execute), so this sends the minimum the code accepts: type 0 with ALL fields 0 (size 0 = no shared memory, the code skips the allocation). Real PMP would report non-zero values; features depending on them will not work. */
-    else if (ep == 6 && !strcmp(a->tag, "PMP") && a->app_stage == 1 && ((m0 >> 52) & 0xf) == 1) { a->app_stage = 2; asc_push(a, 2ull << 52, 6); }   /* 0.4.593 MODELLED (ASSUMPTION): the kernel's answer to type 0 is a type-1 message (carrying the physical address of its own buffer; logged). The handler moves ApplePMP from state 1 to state 2 on a type-2 message (0x89a7094: state must be 1), which is what ApplePMGR waits for; the model sends exactly that: type 2, no payload. */
-    else if (ep == 6 && !strcmp(a->tag, "PMP") && a->app_stage == 2 && ((m0 >> 52) & 0xf) == 9 && (((m0 >> 47) & 0x1f) == 0 || ((m0 >> 47) & 0x1f) == 2 || ((m0 >> 47) & 0x1f) == 8 || ((m0 >> 47) & 0x1f) == 10 || ((m0 >> 47) & 0x1f) == 12)) { uint64_t r = (10ull << 52) | (m0 & (0xfull << 56)) | (((((m0 >> 47) & 0x1f) + 1) & 0x1f) << 47) | (m0 & (7ull << 44)) | (m0 & (0xfull << 40)); asc_push(a, r, 6); }   /* 0.4.683: a type-9 message with a command outside {0,2,8,10,12} (seen: command 7, payload 0x7800001) is NOT answered: the reply (type 10, command 8, slot 0) hit the REQUIRE _pmCommandPending[domain] (ApplePMP.cpp:442, dump 0x89a7180) because no sender was waiting on slot 0 - that message does not come from the waiting sender (0x89a7f58..), i.e. it is probably a notification (ASSUMPTION). 0.4.595 MODELLED (ASSUMPTION; PMP firmware NOT executed): ApplePMP's request sender (0x89a7f58..0x89a8030) builds type 9 = {bits 59:56 own id, 51:47 command (valid: 0,2,8,10,12), 46:44 slot, 43:40 arg, 39:20 and 19:0 payload} and waits for a type-10 reply (0x89a7180 stores the low 52 bits in the slot and wakes the sender), then REQUIRES reply.command == command+1, reply.slot == slot, reply.arg == arg (0x89a8034..0x89a80ac). The model echoes id/slot/arg, answers command+1 and sets the payload to 0 = "no data" (REAL payloads UNKNOWN; for commands 10/12 the sender turns an all-zero payload into the error 0xe00002bc). */
+    else if (ep == 0 && ty == 5 && !strcmp(a->tag, "PMP") && ((m0 >> 32) & 0xff) == 6 && a->app_stage == 0) { a->app_stage = 1; asc_push(a, 0, 6); }   /*  MODELLED (ASSUMPTION, PLACEHOLDER; NOT the PMP firmware): the kernel started endpoint 6 (PMPEndpoint1). ApplePMP's message handler (0x89a6a2c, jump table 0x89a74c4, type = bits 55:52) treats a type-0 message as "IOP describes its shared memory": size in 4K pages = bits 45:20, bits 10:8 = number of extra arrays, bit 11 = flag, bits 3:0 = version-like field. The REAL values are UNKNOWN (they come from the firmware we do not execute), so this sends the minimum the code accepts: type 0 with ALL fields 0 (size 0 = no shared memory, the code skips the allocation). Real PMP would report non-zero values; features depending on them will not work. */
+    else if (ep == 6 && !strcmp(a->tag, "PMP") && a->app_stage == 1 && ((m0 >> 52) & 0xf) == 1) { a->app_stage = 2; asc_push(a, 2ull << 52, 6); }   /*  MODELLED (ASSUMPTION): the kernel's answer to type 0 is a type-1 message (carrying the physical address of its own buffer; logged). The handler moves ApplePMP from state 1 to state 2 on a type-2 message (0x89a7094: state must be 1), which is what ApplePMGR waits for; the model sends exactly that: type 2, no payload. */
+    else if (ep == 6 && !strcmp(a->tag, "PMP") && a->app_stage == 2 && ((m0 >> 52) & 0xf) == 9 && (((m0 >> 47) & 0x1f) == 0 || ((m0 >> 47) & 0x1f) == 2 || ((m0 >> 47) & 0x1f) == 8 || ((m0 >> 47) & 0x1f) == 10 || ((m0 >> 47) & 0x1f) == 12)) { uint64_t r = (10ull << 52) | (m0 & (0xfull << 56)) | (((((m0 >> 47) & 0x1f) + 1) & 0x1f) << 47) | (m0 & (7ull << 44)) | (m0 & (0xfull << 40)); asc_push(a, r, 6); }   /* a type-9 message with a command outside {0,2,8,10,12} (seen: command 7, payload 0x7800001) is NOT answered: the reply (type 10, command 8, slot 0) hit the REQUIRE _pmCommandPending[domain] (ApplePMP.cpp:442, dump 0x89a7180) because no sender was waiting on slot 0 - that message does not come from the waiting sender (0x89a7f58..), i.e. it is probably a notification (ASSUMPTION).  MODELLED (ASSUMPTION; PMP firmware NOT executed): ApplePMP's request sender (0x89a7f58..0x89a8030) builds type 9 = {bits 59:56 own id, 51:47 command (valid: 0,2,8,10,12), 46:44 slot, 43:40 arg, 39:20 and 19:0 payload} and waits for a type-10 reply (0x89a7180 stores the low 52 bits in the slot and wakes the sender), then REQUIRES reply.command == command+1, reply.slot == slot, reply.arg == arg (0x89a8034..0x89a80ac). The model echoes id/slot/arg, answers command+1 and sets the payload to 0 = "no data" (REAL payloads UNKNOWN; for commands 10/12 the sender turns an all-zero payload into the error 0xe00002bc). */
     else if (ep == 0 && ty == 6) asc_push(a, (7ull << 52) | (m0 & 0xffffu), 0);   /* AP asks for an IOP power state -> acknowledge the same state (Asahi docs: type 6 request, type 7 ack carrying the state in bits 15:0) */
 }
 static void asc_cpu_w(struct Asc *a, uint64_t v) { int run = (v >> 4) & 1; if (run && !a->run && a->stage == 0) { a->stage = 1; asc_push(a, (1ull << 52) | (10ull << 16) | 10u, 0); } a->run = run; }   /* RUN -> HELLO, max version 10 = the ONLY value the kernel's HELLO handler accepts (code at 0x82f4754: ubfx(msg,16,16) compared with 10; any other value is answered with 0x0badffff, built at 0x82f4814); min=10 is a PLACEHOLDER (the kernel does not compare it there) */
 int a64m_asc_add(A64Machine *m, uint64_t cpu_pa, unsigned irq, const char *tag) {
     int ix = -1; for (int k = 0; k < 4; k++) if (g_asc[k].used && g_asc[k].cpu_pa == cpu_pa) { ix = k; break; }   /* the same coprocessor of a new machine replaces the old model (tests / reboot) */
-    for (int k = 0; ix < 0 && k < 4; k++) if (!g_asc[k].used) ix = k; if (ix < 0) return -1;
+    for (int k = 0; ix < 0 && k < 4; k++) if (!g_asc[k].used) ix = k;
+    if (ix < 0) return -1;
     int n = 0; for (int k = 0; k < g_unk_n; k++) if (g_unk[k].m == m && g_unk[k].pa == cpu_pa) { g_unk[k].asc = ix + 1; g_unk[k].asc_mb = 0; n++; } else if (g_unk[k].m == m && g_unk[k].pa == cpu_pa + 0x8000) { g_unk[k].asc = ix + 1; g_unk[k].asc_mb = 1; n++; }
     if (n < 2) return -2;
     memset(&g_asc[ix], 0, sizeof g_asc[ix]); g_asc[ix].used = 1; g_asc[ix].m = m; g_asc[ix].cpu_pa = cpu_pa; g_asc[ix].irq = irq; g_asc[ix].epmap = 0; snprintf(g_asc[ix].tag, sizeof g_asc[ix].tag, "%s", tag); return ix; }
-int a64m_asc_set_epmap(uint64_t cpu_pa, uint64_t map) { for (int k = 0; k < 4; k++) if (g_asc[k].used && g_asc[k].cpu_pa == cpu_pa) { g_asc[k].epmap = map & 0xfffffffffffffull; return 0; } return -1; }   /* 0.4.532: endpoint bitmap of the modelled EPMAP (low 52 bits; bit 0 required by the kernel) */
+int a64m_asc_set_epmap(uint64_t cpu_pa, uint64_t map) { for (int k = 0; k < 4; k++) if (g_asc[k].used && g_asc[k].cpu_pa == cpu_pa) { g_asc[k].epmap = map & 0xfffffffffffffull; return 0; } return -1; }   /* endpoint bitmap of the modelled EPMAP (low 52 bits; bit 0 required by the kernel) */
 const char *a64m_asc_log(void) { static char b[9000]; size_t l = 0; b[0] = 0; for (int k = 0; k < 4; k++) if (g_asc[k].used) { l += (size_t)snprintf(b + l, sizeof b - l, "[asc-%s] stage=%u run=%d queued=%u messages (I = IOP->AP model, A = AP->IOP seen from the kernel; msg0 msg1):", g_asc[k].tag, g_asc[k].stage, g_asc[k].run, g_asc[k].qn); for (unsigned q = 0; q < g_asc[k].lgn && l < sizeof b - 120; q++) l += (size_t)snprintf(b + l, sizeof b - l, " %c:%llx,%llx", g_asc[k].lg[q].dir, (unsigned long long)g_asc[k].lg[q].m0, (unsigned long long)g_asc[k].lg[q].m1); l += (size_t)snprintf(b + l, sizeof b - l, "\n"); } return b; }
 static int asc_r(struct Unk *d, uint64_t off, unsigned sz, uint64_t *val) {
     struct Asc *a = &g_asc[d->asc - 1];
@@ -196,37 +200,37 @@ static void asc_w(struct Unk *d, uint64_t off, unsigned sz, uint64_t v) {
     else if (off == 0x80c) asc_ap_msg(a, a->a0, a->a1); }   /* 32-bit accesses: the message is complete with the last word */
 static uint64_t unk_r(void *u, uint64_t off, unsigned sz) {
     struct Unk *d = u; uint64_t val = 0; int fixed = 0; d->reads++; d->last_off = off;
-    if (d->asc && asc_r(d, off, sz, &val)) { fixed = 9; }   /* 0.4.478 */
+    if (d->asc && asc_r(d, off, sz, &val)) { fixed = 9; }   
     for (int k = 0; k < d->rv_n; k++) if (d->rv_off[k] == off) { val = d->rv_val[k]; fixed = 1; }
-    for (int k = 0; !fixed && k < d->ts_rn; k++) if (d->ts_off[k] == off) { val = d->ts_val[k]; fixed = 5; }   /* 0.4.150 MODELLED temperature sensor registers, see a64m_unknown_ts_read */
-    if (!fixed && d->is_dart && off == 0) { val = 0x0e000000u; fixed = 6; }   /* 0.4.224 MODELLED (ASSUMPTION, PLACEHOLDER): DART register +0x0, bits 27:24 = page-size shift. Source: AppleT8020DART.cpp:1918 compares this 4-bit field with the configured page shift and prints actual = 1<<field; config was 0x4000 (16 KiB) so the field must be 14. Other bits of the register are UNKNOWN and read 0 */
-    if (!fixed && d->is_aic && off == 0x2004) { val = 0; for (unsigned i = 0; i < 512 && !val; i++) if ((d->aic_pend[i >> 5] & ~d->aic_mask[i >> 5]) >> (i & 31) & 1) { d->aic_pend[i >> 5] &= ~(1u << (i & 31)); val = 0x10000u | i; } aic_update(d); fixed = 8; }   /* 0.4.234 */
-    if (!fixed && d->is_spmi && off >= 0x720 && off < 0x740) { val = d->sp_en[(off - 0x720) >> 2]; fixed = 7; }   /* 0.4.240 MODELLED (ASSUMPTION): interrupt-enable words +0x720.. read back what the driver wrote. Source: the SPMI interrupt handler (0.4.239 trace) reads +0x720+4i (enable) and +0x760+4i (status) for i=0..6 and handles status&enable; it saw enable 0 for word 6 because we returned 0 */
-    if (!fixed && d->is_spmi && off == 0x778) { val = d->sp_irq; fixed = 7; }   /* 0.4.234 MODELLED (ASSUMPTION): per-interrupt status words at +0x60+4*(irq/32) of the controller; interrupt 192 (the first DeviceTree interrupt of "spmi", the one AppleSPMI waits for: object field +0x168 = 0xc0) = word 6 bit 0 = +0x78. Source: AppleSPMI polled-mode code (0x89829bc) */
-    if (!fixed && d->is_spmi && (off == 0x700 || off == 0xd00)) { val = d->sp_n ? 0 : 0x01000000u; fixed = 7; }   /* 0.4.229 MODELLED (ASSUMPTION, PLACEHOLDER): SPMI controller status +0x0 of each controller (+0x700, +0xd00 in the block): bit 24 = RX FIFO empty. Source: AppleSPMI keeps reading with bit 24 clear and gives up after 10 rounds ("spmi timeout"); bit 24 is also the failure test in its poll routine */
-    if (!fixed && d->is_spmi && (off == 0x708 || off == 0xd08)) { if (d->sp_n) { val = d->sp_fifo[0]; for (unsigned q = 1; q < d->sp_n; q++) d->sp_fifo[q - 1] = d->sp_fifo[q]; d->sp_n--; } fixed = 7; }   /* 0.4.229 MODELLED: +0x8 = response FIFO pop; the response of every command is the command word echoed (ASSUMPTION: real response framing UNKNOWN; no PMU data is invented, a read returns "the command" not a register value) */
-    if (!fixed && d->is_i2c && off == 0x14) { val = d->i2c_st | 0x01000000u; fixed = 6; }   /* 0.4.219 MODELLED (ASSUMPTION): I2C controller of an idle, empty bus: status bit 24 reads 1. Source: _checkBusStatus asserts when bit 24 is 0 ("SCL is stuck low" side); it is read as the SCL line level */
-    if (!fixed && d->rb && off < sizeof d->rbv) { val = d->rbv[off >> 2]; fixed = 2; }   /* 0.4.61: read-back block */
-    if (!fixed) for (int k = 0; k < d->lk_n; k++) if (d->lk_r[k] == off && d->lk_set[k]) { val = (d->lk_v[k] << 10) | (d->lk_v[k] << 5); fixed = 4; }   /* 0.4.135 mode link, see a64m_unknown_set_modelink */
-    if (!fixed && d->ps) for (int k = 0; k < d->ps_n; k++) if (d->ps_off[k] == off) { uint32_t w = d->ps_val[k]; val = (w & ~0xf0u) | ((w & 0xfu) << 4); fixed = 3; }   /* 0.4.110 power-state mirror, see a64m_unknown_set_psmirror */
-    if (d->n < d->cap && d->n < 8) { size_t l = strlen(d->ac); d->n++; if (l < sizeof d->ac - 40) snprintf(d->ac + l, sizeof d->ac - l, " r+0x%llx=0x%llx", (unsigned long long)off, (unsigned long long)val); }   /* 0.4.71: first accesses are kept for the stop report instead of one log line each */
+    for (int k = 0; !fixed && k < d->ts_rn; k++) if (d->ts_off[k] == off) { val = d->ts_val[k]; fixed = 5; }   /*  MODELLED temperature sensor registers, see a64m_unknown_ts_read */
+    if (!fixed && d->is_dart && off == 0) { val = 0x0e000000u; fixed = 6; }   /*  MODELLED (ASSUMPTION, PLACEHOLDER): DART register +0x0, bits 27:24 = page-size shift. Source: AppleT8020DART.cpp:1918 compares this 4-bit field with the configured page shift and prints actual = 1<<field; config was 0x4000 (16 KiB) so the field must be 14. Other bits of the register are UNKNOWN and read 0 */
+    if (!fixed && d->is_aic && off == 0x2004) { val = 0; for (unsigned i = 0; i < 512 && !val; i++) if ((d->aic_pend[i >> 5] & ~d->aic_mask[i >> 5]) >> (i & 31) & 1) { d->aic_pend[i >> 5] &= ~(1u << (i & 31)); val = 0x10000u | i; } aic_update(d); fixed = 8; }   
+    if (!fixed && d->is_spmi && off >= 0x720 && off < 0x740) { val = d->sp_en[(off - 0x720) >> 2]; fixed = 7; }   /*  MODELLED (ASSUMPTION): interrupt-enable words +0x720.. read back what the driver wrote. Source: the SPMI interrupt handler ( trace) reads +0x720+4i (enable) and +0x760+4i (status) for i=0..6 and handles status&enable; it saw enable 0 for word 6 because we returned 0 */
+    if (!fixed && d->is_spmi && off == 0x778) { val = d->sp_irq; fixed = 7; }   /*  MODELLED (ASSUMPTION): per-interrupt status words at +0x60+4*(irq/32) of the controller; interrupt 192 (the first DeviceTree interrupt of "spmi", the one AppleSPMI waits for: object field +0x168 = 0xc0) = word 6 bit 0 = +0x78. Source: AppleSPMI polled-mode code (0x89829bc) */
+    if (!fixed && d->is_spmi && (off == 0x700 || off == 0xd00)) { val = d->sp_n ? 0 : 0x01000000u; fixed = 7; }   /*  MODELLED (ASSUMPTION, PLACEHOLDER): SPMI controller status +0x0 of each controller (+0x700, +0xd00 in the block): bit 24 = RX FIFO empty. Source: AppleSPMI keeps reading with bit 24 clear and gives up after 10 rounds ("spmi timeout"); bit 24 is also the failure test in its poll routine */
+    if (!fixed && d->is_spmi && (off == 0x708 || off == 0xd08)) { if (d->sp_n) { val = d->sp_fifo[0]; for (unsigned q = 1; q < d->sp_n; q++) d->sp_fifo[q - 1] = d->sp_fifo[q]; d->sp_n--; } fixed = 7; }   /*  MODELLED: +0x8 = response FIFO pop; the response of every command is the command word echoed (ASSUMPTION: real response framing UNKNOWN; no PMU data is invented, a read returns "the command" not a register value) */
+    if (!fixed && d->is_i2c && off == 0x14) { val = d->i2c_st | 0x01000000u; fixed = 6; }   /*  MODELLED (ASSUMPTION): I2C controller of an idle, empty bus: status bit 24 reads 1. Source: _checkBusStatus asserts when bit 24 is 0 ("SCL is stuck low" side); it is read as the SCL line level */
+    if (!fixed && d->rb && off < sizeof d->rbv) { val = d->rbv[off >> 2]; fixed = 2; }   /* read-back block */
+    if (!fixed) for (int k = 0; k < d->lk_n; k++) if (d->lk_r[k] == off && d->lk_set[k]) { val = (d->lk_v[k] << 10) | (d->lk_v[k] << 5); fixed = 4; }   /*  mode link, see a64m_unknown_set_modelink */
+    if (!fixed && d->ps) for (int k = 0; k < d->ps_n; k++) if (d->ps_off[k] == off) { uint32_t w = d->ps_val[k]; val = (w & ~0xf0u) | ((w & 0xfu) << 4); fixed = 3; }   /*  power-state mirror, see a64m_unknown_set_psmirror */
+    if (d->n < d->cap && d->n < 8) { size_t l = strlen(d->ac); d->n++; if (l < sizeof d->ac - 40) snprintf(d->ac + l, sizeof d->ac - l, " r+0x%llx=0x%llx", (unsigned long long)off, (unsigned long long)val); }   /* first accesses are kept for the stop report instead of one log line each */
     if (d->ts_n) ts_trace(d, 0, off, val);
     i2_trace(d, 0, off, val); an_trace(d, 0, off, val);
     if (d->pa != 0x200000000ull) { unsigned i = g_rr_n++ % 24; g_rr[i].m = d->m; snprintf(g_rr[i].label, sizeof g_rr[i].label, "%s@%llx", d->label[0] ? d->label : "'?'", (unsigned long long)d->pa); g_rr[i].off = off; g_rr[i].val = val; }
     return val;
 }
-static uint8_t g_pmpfw[0x40000]; static size_t g_pmpfw_hi;   /* 0.4.536 capture only: bytes the kernel writes into the PMP SRAM window (the PMP firmware image it copies there); reads are NOT affected */
+static uint8_t g_pmpfw[0x40000]; static size_t g_pmpfw_hi;   /*  capture only: bytes the kernel writes into the PMP SRAM window (the PMP firmware image it copies there); reads are NOT affected */
 const uint8_t *a64m_pmp_fw(size_t *n) { if (n) *n = g_pmpfw_hi; return g_pmpfw; }
 static void unk_w(void *u, uint64_t off, unsigned sz, uint64_t v) {
     struct Unk *d = u; if (d->pa == 0x23b500000ull && off + sz <= sizeof g_pmpfw && sz <= 8) { memcpy(g_pmpfw + off, &v, sz); if (off + sz > g_pmpfw_hi) g_pmpfw_hi = off + sz; }
-    d->writes++; d->last_off = off; if (d->asc) asc_w(d, off, sz, v);   /* 0.4.478 */ if (d->ts_n) ts_trace(d, 1, off, v); i2_trace(d, 1, off, v); an_trace(d, 1, off, v);
-    if (d->is_aic && !(off >= 0x3000 && off < 0x4000 && !v)) { int k = 0; while (k < d->aw_cnt && d->aw_off[k] != (uint16_t)off) k++; if (k == d->aw_cnt && k < 128) { d->aw_off[k] = (uint16_t)off; d->aw_cnt++; } if (k < 128) { d->aw_or[k] |= (uint32_t)v; d->aw_n[k]++; } }   /* 0.4.235 diagnostic: distinct written offsets with the OR of the values */
+    d->writes++; d->last_off = off; if (d->asc) asc_w(d, off, sz, v);    if (d->ts_n) ts_trace(d, 1, off, v); i2_trace(d, 1, off, v); an_trace(d, 1, off, v);
+    if (d->is_aic && !(off >= 0x3000 && off < 0x4000 && !v)) { int k = 0; while (k < d->aw_cnt && d->aw_off[k] != (uint16_t)off) k++; if (k == d->aw_cnt && k < 128) { d->aw_off[k] = (uint16_t)off; d->aw_cnt++; } if (k < 128) { d->aw_or[k] |= (uint32_t)v; d->aw_n[k]++; } }   /* distinct written offsets with the OR of the values */
     if (d->is_aic) { if (off >= 0x4100 && off < 0x4140) d->aic_mask[(off - 0x4100) >> 2] |= (uint32_t)v; else if (off >= 0x4180 && off < 0x41c0) { d->aic_mask[(off - 0x4180) >> 2] &= ~(uint32_t)v; g_aic_clr[(off - 0x4180) >> 2] |= (uint32_t)v; } aic_update(d); }
     if (d->is_spmi && off >= 0x720 && off < 0x740) d->sp_en[(off - 0x720) >> 2] = (uint32_t)v;
     if (d->is_spmi && off == 0x778) d->sp_irq &= ~(uint32_t)v;   /* write-1-to-clear: polled mode writes back (status & mask) */
-    if (d->is_spmi && off == 0x704 && v) { d->sp_irq |= 1u; a64m_aic_raise(d->m, 234); }   /* 0.4.239 MODELLED (ASSUMPTION): every command "completes" at once with interrupt 234 (0xea): the 2nd entry of the spmi node's "interrupts" list and the only one of them the kernel unmasked (0.4.236 AIC MASK_CLR word 7 = 0x3000470 has bit 10). 204 (0.4.237) is NOT spmi's: it is dart-aop (panic "Max spurious DART/SMMU interrupts", dart-aop) */
-    if (d->is_spmi && (off == 0x704 || off == 0xd04) && v && d->sp_n < 16) d->sp_fifo[d->sp_n++] = (uint32_t)v;   /* 0.4.229: non-zero command word -> one response */
-    if (d->is_i2c && off == 0x14) d->i2c_st &= ~(uint32_t)v;   /* 0.4.219: status event bits are write-1-to-clear (the driver writes back what it read); bit 24 is a LEVEL, see unk_r */
+    if (d->is_spmi && off == 0x704 && v) { d->sp_irq |= 1u; a64m_aic_raise(d->m, 234); }   /*  MODELLED (ASSUMPTION): every command "completes" at once with interrupt 234 (0xea): the 2nd entry of the spmi node's "interrupts" list and the only one of them the kernel unmasked ( AIC MASK_CLR word 7 = 0x3000470 has bit 10). 204 () is NOT spmi's: it is dart-aop (panic "Max spurious DART/SMMU interrupts", dart-aop) */
+    if (d->is_spmi && (off == 0x704 || off == 0xd04) && v && d->sp_n < 16) d->sp_fifo[d->sp_n++] = (uint32_t)v;   /* non-zero command word -> one response */
+    if (d->is_i2c && off == 0x14) d->i2c_st &= ~(uint32_t)v;   /* status event bits are write-1-to-clear (the driver writes back what it read); bit 24 is a LEVEL, see unk_r */
     if (d->rb && off < sizeof d->rbv) d->rbv[off >> 2] = (uint32_t)v;
     for (int k = 0; k < d->lk_n; k++) if (d->lk_w[k] == off) { d->lk_v[k] = (uint32_t)v & 0x1f; d->lk_set[k] = 1; }
     if (d->ps) { int k = 0; while (k < d->ps_n && d->ps_off[k] != off) k++; if (k < 512) { if (k == d->ps_n) { d->ps_off[k] = off; d->ps_n++; } d->ps_val[k] = (uint32_t)v; } }
@@ -234,24 +238,24 @@ static void unk_w(void *u, uint64_t off, unsigned sz, uint64_t v) {
 }
 static struct Unk *aic_of(A64Machine *m) { for (int k = 0; k < g_unk_n; k++) if (g_unk[k].m == m && g_unk[k].is_aic) return &g_unk[k]; return NULL; }
 const char *a64m_aic_writes(A64Machine *m) { static char b[6000]; size_t l = 0; b[0] = 0; struct Unk *a = aic_of(m); if (!a) return b; for (int k = 0; k < a->aw_cnt && l < sizeof b - 40; k++) l += (size_t)snprintf(b + l, sizeof b - l, " +%x:%ux|%x", a->aw_off[k], a->aw_n[k], a->aw_or[k]); return b; }
-const char *a64m_aic_info(A64Machine *m) { static char b[1400]; struct Unk *a = aic_of(m); if (!a) { snprintf(b, sizeof b, "no aic block"); return b; } size_t l = (size_t)snprintf(b, sizeof b, "reads=%u writes=%u last_off=0x%llx first accesses:%s | unmasked irqs (hex):", a->reads, a->writes, (unsigned long long)a->last_off, a->ac); for (unsigned i = 0; i < 512 && l < sizeof b - 8; i++) if (g_aic_clr[i >> 5] >> (i & 31) & 1) l += (size_t)snprintf(b + l, sizeof b - l, " %x", i); return b; }   /* 0.4.435 diagnostic */
-int a64m_aic_raise(A64Machine *m, unsigned irq) { struct Unk *a = aic_of(m); if (!a || irq >= 512) return -1; a->aic_pend[irq >> 5] |= 1u << (irq & 31); aic_update(a); return 0; }   /* 0.4.234: a device raises interrupt `irq` */
-/* 0.4.53: blocks with a label (the DeviceTree node name) so the log says which one was touched; 0.4.58: up to 360, each with a log budget (`cap` accesses) */
+const char *a64m_aic_info(A64Machine *m) { static char b[1400]; struct Unk *a = aic_of(m); if (!a) { snprintf(b, sizeof b, "no aic block"); return b; } size_t l = (size_t)snprintf(b, sizeof b, "reads=%u writes=%u last_off=0x%llx first accesses:%s | unmasked irqs (hex):", a->reads, a->writes, (unsigned long long)a->last_off, a->ac); for (unsigned i = 0; i < 512 && l < sizeof b - 8; i++) if (g_aic_clr[i >> 5] >> (i & 31) & 1) l += (size_t)snprintf(b + l, sizeof b - l, " %x", i); return b; }   
+int a64m_aic_raise(A64Machine *m, unsigned irq) { struct Unk *a = aic_of(m); if (!a || irq >= 512) return -1; a->aic_pend[irq >> 5] |= 1u << (irq & 31); aic_update(a); return 0; }   /* a device raises interrupt `irq` */
+/* blocks with a label (the DeviceTree node name) so the log says which one was touched; up to 360, each with a log budget (`cap` accesses) */
 static int add_unknown(A64Machine *m, uint64_t pa, uint64_t size, const char *label, unsigned cap) {
     int slot = -1; for (int k = 0; k < g_unk_n; k++) if (g_unk[k].m == m && g_unk[k].pa == pa) slot = k;   /* a stale entry of a destroyed machine that got the same address */
     if (slot < 0) for (int k = 0; k < g_unk_n; k++) if (!g_unk[k].m) { slot = k; break; }   /* free slot of a destroyed machine */
     if (slot < 0) { if (g_unk_n >= 360) return -1; slot = g_unk_n++; }
     struct Unk *d = &g_unk[slot], keep = *d; memset(d, 0, sizeof *d); d->m = m; d->pa = pa; d->cap = cap; if (label) snprintf(d->label, sizeof d->label, "'%.38s'", label); d->is_i2c = label && strstr(label, "i2c") != NULL; d->is_dart = label && !strncmp(label, "dart", 4); d->is_spmi = label && !strcmp(label, "spmi"); d->is_aic = label && !strcmp(label, "aic"); if (d->is_aic) for (int z = 0; z < 16; z++) d->aic_mask[z] = 0xffffffffu;
     A64Dev dev = { pa, size, unk_r, unk_w, d, "unknown-soc" };
-    if (a64_add_device(&m->cpu, &dev)) { *d = keep; return -1; }   /* 0.4.59: a refused add (overlap with the SAME block added earlier) must not wipe the live entry: this lost the 'aic' +0x4 value in 0.4.58 */
+    if (a64_add_device(&m->cpu, &dev)) { *d = keep; return -1; }   /* a refused add (overlap with the SAME block added earlier) must not wipe the live entry: this lost the 'aic' +0x4 value in  */
     return 0;
 }
-/* 0.4.218: direct register access to the unknown block at pa (for tests): write if w, else read into *rv. Returns 0, or -1 when there is no such block. */
+/* direct register access to the unknown block at pa (for tests): write if w, else read into *rv. Returns 0, or -1 when there is no such block. */
 int a64m_unknown_rw(A64Machine *m, uint64_t pa, int w, uint64_t off, uint64_t v, uint64_t *rv) { for (int k = 0; k < g_unk_n; k++) if (g_unk[k].m == m && g_unk[k].pa == pa) { if (w) unk_w(&g_unk[k], off, 4, v); else { uint64_t r = unk_r(&g_unk[k], off, 4); if (rv) *rv = r; } return 0; } return -1; }
 int a64m_add_unknown_mmio_named(A64Machine *m, uint64_t pa, uint64_t size, const char *label) { return add_unknown(m, pa, size, label, 40); }
-/* 0.4.58: same, for the bulk of DeviceTree nodes: only the first few accesses of each block are logged; the stop report lists every touched block */
+/* same, for the bulk of DeviceTree nodes: only the first few accesses of each block are logged; the stop report lists every touched block */
 int a64m_add_unknown_mmio_auto(A64Machine *m, uint64_t pa, uint64_t size, const char *label) { return add_unknown(m, pa, size, label, 6); }
-/* 0.4.58: "name R/W lastoff" of every block of this machine that was touched, for the stop report. Returns the count. */
+/* "name R/W lastoff" of every block of this machine that was touched, for the stop report. Returns the count. */
 int a64m_unknown_summary(A64Machine *m, char *out, size_t cap) {
     size_t n = 0; int cnt = 0; if (cap) out[0] = 0;
     for (int k = 0; k < g_unk_n; k++) if (g_unk[k].m == m && (g_unk[k].reads || g_unk[k].writes)) {
@@ -269,20 +273,20 @@ int a64m_unknown_set_read(A64Machine *m, uint64_t pa, uint64_t off, uint64_t val
     for (int k = g_unk_n - 1; k >= 0; k--) if (g_unk[k].m == m && g_unk[k].pa == pa && g_unk[k].rv_n < 16) { struct Unk *d = &g_unk[k]; d->rv_off[d->rv_n] = off; d->rv_val[d->rv_n++] = val; return 0; }
     return -1;
 }
-/* 0.4.61: the block's first 4 KiB behave as plain read-back registers (a read returns the last 32-bit value written at that offset, 0 if none) */
+/* the block's first 4 KiB behave as plain read-back registers (a read returns the last 32-bit value written at that offset, 0 if none) */
 int a64m_unknown_set_readback(A64Machine *m, uint64_t pa) {
     for (int k = g_unk_n - 1; k >= 0; k--) if (g_unk[k].m == m && g_unk[k].pa == pa) { g_unk[k].rb = 1; return 0; }
     return -1;
 }
-/* 0.4.110 MODELLED / ASSUMPTION: a written 32-bit register of this block reads back with bits 7:4 (current state) = bits 3:0 (requested state), as the power-state registers of Apple's PMGR are generally described (target 3:0, actual 7:4); unwritten registers read 0. Needed because ApplePMGR::waitReg32 waits for (reg & 0xf0) == 0xf0 after requesting state 0xf. The real hardware's delay and failure behaviour are NOT modelled. */
-/* 0.4.135 MODELLED / ASSUMPTION: after a 32-bit write of v to register `w_off` of the block, the register `r_off` reads (v << 10) | (v << 5) (v masked to 5 bits);
+/*  MODELLED / ASSUMPTION: a written 32-bit register of this block reads back with bits 7:4 (current state) = bits 3:0 (requested state), as the power-state registers of Apple's PMGR are generally described (target 3:0, actual 7:4); unwritten registers read 0. Needed because ApplePMGR::waitReg32 waits for (reg & 0xf0) == 0xf0 after requesting state 0xf. The real hardware's delay and failure behaviour are NOT modelled. */
+/*  MODELLED / ASSUMPTION: after a 32-bit write of v to register `w_off` of the block, the register `r_off` reads (v << 10) | (v << 5) (v masked to 5 bits);
    before any write it reads 0. Decoded from the kernel's _mccEnableCacheMode: it writes the cache mode to mem-controller +0x1c00 and then polls +0x1c04 of
    each of the 4 channels (0x40000 apart) until bits 14:10 and bits 9:5 both equal the mode. Real hardware behaviour (delay, rejection) is NOT modelled. Up to 8 links per block. */
 int a64m_unknown_set_modelink(A64Machine *m, uint64_t pa, uint64_t w_off, uint64_t r_off) {
     for (int k = g_unk_n - 1; k >= 0; k--) if (g_unk[k].m == m && g_unk[k].pa == pa) { struct Unk *d = &g_unk[k]; if (d->lk_n >= 8) return -1; d->lk_w[d->lk_n] = w_off; d->lk_r[d->lk_n] = r_off; d->lk_set[d->lk_n] = 0; d->lk_n++; return 0; }
     return -1;
 }
-/* 0.4.150 MODELLED / ASSUMPTION (PLACEHOLDER values): registers of the AppleT8015TempSensor instances, which lie INSIDE a 'pmgr' block (their DT `reg` overlaps it). The caller (attempt.c) takes every register offset from the node's own
+/*  MODELLED / ASSUMPTION (PLACEHOLDER values): registers of the AppleT8015TempSensor instances, which lie INSIDE a 'pmgr' block (their DT `reg` overlaps it). The caller (attempt.c) takes every register offset from the node's own
    sensor-offset-* properties; `ts_window` only marks the sensor's range for the access trace, `ts_read` adds one fixed read value (block-relative offset, up to 160 per block). Real sensor behaviour (conversion, alarms, interrupt) is NOT modelled. */
 int a64m_unknown_ts_window(A64Machine *m, uint64_t block_pa, uint64_t base_off) {
     for (int k = g_unk_n - 1; k >= 0; k--) if (g_unk[k].m == m && g_unk[k].pa == block_pa) { struct Unk *d = &g_unk[k]; if (d->ts_n >= 16) return -1; d->ts_base[d->ts_n] = base_off; return d->ts_n++; }
@@ -336,7 +340,8 @@ static void sys_w(void *u, uint64_t off, unsigned sz, uint64_t v) {
 static uint64_t sys_r(void *u, uint64_t off, unsigned sz) { (void)u; (void)off; (void)sz; return 0; }
 
 void a64m_touch(A64Machine *m, int x, int y, bool down) {
-    if (x < 0) x = 0; if (y < 0) y = 0;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
     m->touch.x = (uint32_t)x; m->touch.y = (uint32_t)y; m->touch.state = down;
     __atomic_add_fetch(&m->touch.seq, 1, __ATOMIC_RELEASE);
     __atomic_or_fetch(&m->touch.status, 1u, __ATOMIC_ACQ_REL);
@@ -409,7 +414,7 @@ A64Machine *a64m_create_user(uint64_t base, uint64_t size) {
 }
 void a64m_destroy(A64Machine *m) {
     if (!m) return;
-    for (int k = 0; k < g_unk_n; k++) if (g_unk[k].m == m) memset(&g_unk[k], 0, sizeof g_unk[k]);   /* 0.4.110: drop the unknown-block entries of this machine (a later machine can get the same address and would inherit them) */
+    for (int k = 0; k < g_unk_n; k++) if (g_unk[k].m == m) memset(&g_unk[k], 0, sizeof g_unk[k]);   /* drop the unknown-block entries of this machine (a later machine can get the same address and would inherit them) */
     for (unsigned k = 0; k < 24; k++) if (g_rr[k].m == m) g_rr[k].label[0] = 0;
     pthread_mutex_destroy(&m->lock); a64_jit_free(&m->cpu); free(m->cpu.cov); free(m->cpu.callseen); free(m->ram); for (int s = 0; s < 3; s++) free(m->slog[s]); free(m);
 }
@@ -440,27 +445,27 @@ void a64m_set_store_watch2(A64Machine *m, int i, uint64_t pa, uint64_t len) { m-
 void a64m_set_coverage(A64Machine *m, uint64_t base, uint64_t len) {
     free(m->cpu.cov); free(m->cpu.callseen); m->cpu.cov = calloc((size_t)(len / 32 + 1), 1); m->cpu.callseen = calloc((size_t)(len / 32 + 1), 1);
     m->cpu.cov_base = base; m->cpu.cov_len = len; m->cpu.call_total = 0;
-    m->cpu.e6_pc = 0xfffffff007bc5890ull;   /* 0.4.369: buf_seterror-like setter */
-    m->cpu.cap_pc = 0xfffffff007a43ddcull;   /* 0.4.357: Assert(file,line,expr) reached from load_init_program (lr 7ed1ef8) */
-    m->cpu.wpc[0] = 0xfffffff008151d70ull; m->cpu.wpc[1] = 0xfffffff008151d24ull;   /* 0.4.352: the two indirect calls of the SecureRoot-like platform-function handler (branch that answers the bootstrap thread; x1 = symbol name) */ /* old: 0xfffffff008149510ull   /* 0.4.310 diagnostic: the vtable+0x5c0 call in iovmMapMemory; x0 = the DART mapper object */
+    m->cpu.e6_pc = 0xfffffff007bc5890ull;   /* buf_seterror-like setter */
+    m->cpu.cap_pc = 0xfffffff007a43ddcull;   /* Assert(file,line,expr) reached from load_init_program (lr 7ed1ef8) */
+    m->cpu.wpc[0] = 0xfffffff008151d70ull; m->cpu.wpc[1] = 0xfffffff008151d24ull;   /* the two indirect calls of the SecureRoot-like platform-function handler (branch that answers the bootstrap thread; x1 = symbol name) */
     if (!m->cpu.cov || !m->cpu.callseen) { free(m->cpu.cov); free(m->cpu.callseen); m->cpu.cov = m->cpu.callseen = NULL; m->cpu.cov_len = 0; }
 }
 /* find instructions that reference a kernel global: ADRP rd, page ; then within 6 words LDR/STR (unsigned offset) or ADD with Rn==rd and the exact page offset */
 static void dump_refs(A64Machine *m) {
     if (!m->cpu.cov) return;
-    { unsigned tot = m->cpu.call_total, n = tot < 40 ? tot : 40;   /* 0.4.20: 160 lines cut the log (20000 chars) before the watches */
+    { unsigned tot = m->cpu.call_total, n = tot < 40 ? tot : 40;   /* 160 lines cut the log (20000 chars) before the watches */
       a64m_log(m, "[stop] the last %u of %u functions called for the FIRST time (bl targets), oldest first, 8 per line:\n", n, tot);
       for (unsigned q = 0; q < n; q += 8) { char l2[200]; int o2 = 0; for (unsigned r = q; r < q + 8 && r < n; r++) o2 += snprintf(l2 + o2, sizeof l2 - (size_t)o2, " %llx", (unsigned long long)m->cpu.callring[(tot - n + r) % 160]); a64m_log(m, "[stop] %s\n", l2); } }
-    if (m->cpu.nm_on) {   /* 0.4.79 */
+    if (m->cpu.nm_on) {   
         a64m_log(m, "[stop] DeviceTree names probe (HEURISTIC): %u lowercase dashed strings passed as x1/x2 to calls look like DT property names but are NOT in the DeviceTree (first %u, in order of first use; pc = call site; some may be other registry keys, not DT properties):\n", m->cpu.nm_n, m->cpu.nm_n);
         char l3[220]; int o3 = 0;
-        for (unsigned q = 0; q < m->cpu.nm_n && q < 48; q++) {   /* 0.4.81: at most 48 names, the log is cut at 20000 characters and the probe list swallowed the exception list in 0.4.80 */
+        for (unsigned q = 0; q < m->cpu.nm_n && q < 48; q++) {   /* at most 48 names, the log is cut at 20000 characters and the probe list swallowed the exception list in  */
             o3 += snprintf(l3 + o3, sizeof l3 - (size_t)o3, " %s@%llx", m->cpu.nm[q], (unsigned long long)m->cpu.nm_pc[q]);
             if (o3 > 150 || q + 1 == m->cpu.nm_n || q + 1 == 48) { a64m_log(m, "[stop]%s\n", l3); o3 = 0; l3[0] = 0; }
         }
     }
 }
-/* 0.4.72: find a text in the kernel image, find the code that references it (ADRP+ADD) and dump the code around the first reference. Valid for any kernelcache; nothing about the text is assumed. */
+/* find a text in the kernel image, find the code that references it (ADRP+ADD) and dump the code around the first reference. Valid for any kernelcache; nothing about the text is assumed. */
 static void dump_code_cap(A64Machine *m, uint64_t lo, uint64_t hi, uint64_t cap);
 static char g_dstr[2][96]; static uint64_t g_dstr_before[2], g_dstr_after[2];
 void a64m_set_diag_string(A64Machine *m, unsigned idx, const char *text, uint64_t before, uint64_t after) {
@@ -612,7 +617,7 @@ static void dump_exceptions(A64Machine *m) {
     }
 }
 /* text strings referenced by ADRP + ADD pairs in a code window (they name the function: panic texts, log messages) */
-static void dump_bytes_va(A64Machine *m, const char *tag, uint64_t va, unsigned n) {   /* 0.4.51 diagnostic: hex words plus printable text of kernel virtual memory */
+static void dump_bytes_va(A64Machine *m, const char *tag, uint64_t va, unsigned n) {   /* hex words plus printable text of kernel virtual memory */
     char hx[700], tx[200]; int a = 0, b = 0;
     for (unsigned k = 0; k < n; k += 4) { uint32_t w; if (!read_word(m, va + k, &w)) { a += snprintf(hx + a, sizeof hx - (size_t)a, " ????????"); for (int z = 0; z < 4; z++) tx[b++] = '?'; continue; }
         a += snprintf(hx + a, sizeof hx - (size_t)a, " %08x", w); for (int z = 0; z < 4; z++) { unsigned ch = (w >> (8 * z)) & 0xFF; tx[b++] = (ch >= 32 && ch < 127) ? (char)ch : '.'; } }
@@ -666,7 +671,7 @@ static void dump_diag(A64Machine *m) {
                   for (int k = 0; k < 28; k++) { if (peek64_dbg(m, prov + 8u * (uint64_t)k, &q)) a64m_log(m, " %llx", (unsigned long long)q); else a64m_log(m, " ?"); }
                   a64m_log(m, "\n");
                   { static const unsigned offs[3] = { 0xb0, 0xa8, 0xb8 }; for (int t = 0; t < 3; t++) { uint64_t tb = 0; if (peek64_dbg(m, prov + offs[t], &tb) && tb >= 0xffffffe000000000ull) { a64m_log(m, "[stop] probe2 provider table [+0x%x] = 0x%llx, 12 qwords:", offs[t], (unsigned long long)tb); for (int k = 0; k < 12; k++) { if (peek64_dbg(m, tb + 8u * (uint64_t)k, &q)) a64m_log(m, " %llx", (unsigned long long)q); else a64m_log(m, " ?"); } a64m_log(m, "\n"); } else a64m_log(m, "[stop] probe2 provider table [+0x%x] = 0x%llx (not a kernel pointer)\n", offs[t], (unsigned long long)tb); } }
-                  { /* 0.4.51 diagnostic: what the provider's pointer fields and the two table trailers point at (names? DT property?) */
+                  { /* what the provider's pointer fields and the two table trailers point at (names? DT property?) */
                     static const unsigned qi[8] = { 2, 3, 4, 5, 6, 12, 18, 25 };
                     for (int z = 0; z < 8; z++) { uint64_t pq = 0; if (peek64_dbg(m, prov + 8u * qi[z], &pq) && pq >= 0xffffffe000000000ull) { char tg[24]; snprintf(tg, sizeof tg, "prov+0x%x ->", 8u * qi[z]); dump_bytes_va(m, tg, pq, 0x40); } }
                     static const unsigned to[2] = { 0xb0, 0xa8 };
@@ -683,7 +688,7 @@ static void dump_diag(A64Machine *m) {
         uint64_t dv = g_ddv[k], dl = g_ddl[k];
         a64m_log(m, "[stop] diagnostic data window %u at kernel virtual 0x%llx (64-bit words, 4 per line):\n", k, (unsigned long long)dv);
         for (uint64_t o = 0; o < dl; o += 32) {
-            uint64_t w[4] = {0}, tpa = 0; uint8_t *p = (a64_virt_to_phys(&m->cpu, dv + o, &tpa) == 0) ? a64m_ram_at(m, tpa, 32) : a64m_ram_at(m, m->phys_base + (dv + o - m->virt_base), 32);   /* 0.4.19: through the guest page tables, so zone/aperture addresses work too */
+            uint64_t w[4] = {0}, tpa = 0; uint8_t *p = (a64_virt_to_phys(&m->cpu, dv + o, &tpa) == 0) ? a64m_ram_at(m, tpa, 32) : a64m_ram_at(m, m->phys_base + (dv + o - m->virt_base), 32);   /* through the guest page tables, so zone/aperture addresses work too */
             if (!p) { a64m_log(m, "[stop]  %llx: (outside RAM)\n", (unsigned long long)(dv + o)); break; }
             memcpy(w, p, 32);
             a64m_log(m, "[stop]  %llx (pa %llx): %llx %llx %llx %llx\n", (unsigned long long)(dv + o), (unsigned long long)tpa, (unsigned long long)w[0], (unsigned long long)w[1], (unsigned long long)w[2], (unsigned long long)w[3]);
@@ -737,7 +742,7 @@ static void dump_watch(A64Machine *m) {
         a64m_log(m, "[stop]  +0x%llx %u %s 0x%llx pc=0x%llx\n", (unsigned long long)(c->watch[k].addr - c->watch_lo), c->watch[k].sz, c->watch[k].wr ? "W" : "R", (unsigned long long)c->watch[k].val, (unsigned long long)c->watch[k].pc);
     for (unsigned k = 0; k < c->watch_n; k++) if (c->watch[k].addr - c->watch_lo >= 96 && c->watch[k].addr - c->watch_lo < 104 && !c->watch[k].wr) { a64m_log(m, "[stop] code around the first read of deviceTreeP:\n"); dump_code(m, c->watch[k].pc - 0x30, c->watch[k].pc + 0x30); break; }
 }
-static void dump_impl(A64Machine *m) {   /* 0.4.71: the Apple registers used, in one line (was one log line per first read/write) */
+static void dump_impl(A64Machine *m) {   /* the Apple registers used, in one line (was one log line per first read/write) */
     if (!m->impl_n) return;
     char b[2600]; size_t n = 0; b[0] = 0;
     for (unsigned i = 0; i < m->impl_n && n + 80 < sizeof b; i++) { unsigned k = m->impl_key[i];
@@ -801,7 +806,7 @@ static bool stuck_check(A64Machine *m) {
 }
 
 
-/* 0.4.66: the kernel's own printf text. With a framebuffer in boot_args XNU's verbose-boot text goes to the screen (and its log buffer), not to a serial
+/* the kernel's own printf text. With a framebuffer in boot_args XNU's verbose-boot text goes to the screen (and its log buffer), not to a serial
  * port, so the Kernel tab stayed empty until the panic. XNU keeps everything printf'd in a ring buffer, `struct msgbuf` (bsd/sys/msgbuf.h as I know it:
  * int magic 0x063061, int size, int bufx (write index), int bufr, char *bufc). MODELLED: this finds that header in guest RAM by its magic and mirrors the new
  * bytes into the guest log. It reads guest memory only; nothing is invented. ASSUMPTION: the layout above is right for iOS 12; the result is validated
@@ -833,7 +838,7 @@ void a64m_msgbuf_sync(A64Machine *m) {
     else { mb_emit(m, b + m->mb.last, m->mb.size - m->mb.last); mb_emit(m, b, x); }
     m->mb.last = x;
 }
-static double g_t0 = 0;   /* 0.4.91: wall clock at the first a64m_run, for the speed line */
+static double g_t0 = 0;   /* wall clock at the first a64m_run, for the speed line */
 static double mono_s(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9; }
 static void finish(A64Machine *m, A64MState st) {
     if (m->attempt) a64m_msgbuf_sync(m);
@@ -856,7 +861,7 @@ static void finish(A64Machine *m, A64MState st) {
             a64m_log(m, "[stop] last executed pc=0x%llx (kernel virtual 0x%llx), instruction word 0x%08x, x0=0x%llx x1=0x%llx lr=0x%llx sp=0x%llx\n",
                      (unsigned long long)pc, (unsigned long long)kvirt(m, pc), insn,
                      (unsigned long long)c->x[0], (unsigned long long)c->x[1], (unsigned long long)c->x[30], (unsigned long long)c->sp);
-            if (!m->stop_dumped) { dump_regs(m); dump_diag(m); dump_strrefs(m); dump_refs(m); dump_exceptions(m); dump_watch(m); dump_code(m, pc, pc); }   /* 0.4.71: not printed a second time after the stuck-loop report */
+            if (!m->stop_dumped) { dump_regs(m); dump_diag(m); dump_strrefs(m); dump_refs(m); dump_exceptions(m); dump_watch(m); dump_code(m, pc, pc); }   /* not printed a second time after the stuck-loop report */
         }
         if (m->raw) a64m_log(m, "[emu] hint: a raw image that faults within a few instructions is usually not AArch64 code at all (32-bit ARM, compressed, encrypted or wrapped in a container). Open the Diagnostics tab and inspect the file.\n");
     } else if (st == A64M_POWEROFF) {

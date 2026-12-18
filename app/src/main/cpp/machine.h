@@ -25,17 +25,17 @@ extern "C" {
 #endif
 
 #define A64M_RAM_BASE   0x40000000ull
-#define A64M_IOS_RAM_BASE 0x800000000ull   /* 0.4.311 ASSUMPTION: DRAM base of the real A12 (0x800000000) used for the iOS boot attempt; 0.4.310 showed the SIO DART bypasses its allowed-physical-range check only for addresses >= 2^35, so RAM at 0x40000000 made AppleS8000AES's DART mapping fail (-2) */
+#define A64M_IOS_RAM_BASE 0x800000000ull   /*  ASSUMPTION: DRAM base of the real A12 (0x800000000) used for the iOS boot attempt;  showed the SIO DART bypasses its allowed-physical-range check only for addresses >= 2^35, so RAM at 0x40000000 made AppleS8000AES's DART mapping fail (-2) */
 #define A64M_UART_BASE  0x09000000ull
 #define A64M_FB_BASE    0x0A000000ull
 #define A64M_TOUCH_BASE 0x0A001000ull
 #define A64M_SYSCON     0x0A002000ull
 #define A64M_FB_W 270
 #define A64M_FB_H 480
-/* 0.4.51: size of the IPSW-attempt framebuffer (MODELLED) and of the pixel buffer the app uses; the demo display (270x480) is shown 2x */
+/* size of the IPSW-attempt framebuffer (MODELLED) and of the pixel buffer the app uses; the demo display (270x480) is shown 2x */
 #define A64M_VID_W 540
 #define A64M_VID_H 960
-/* 0.4.85: the size of the IPSW attempt's framebuffer is a setting; A64M_VID_W/H are the defaults */
+/* the size of the IPSW attempt's framebuffer is a setting; A64M_VID_W/H are the defaults */
 void a64m_set_video_size(int w, int h);   /* clamped to 128..2400, even; applies to the next attempt */
 int a64m_video_w(void);
 int a64m_video_h(void);
@@ -57,44 +57,44 @@ void a64m_destroy(A64Machine *m);
 A64 *a64m_cpu(A64Machine *m);
 /* Value of x0 at boot (a64virt: bit0 = guest stays interactive after its self-test). */
 void a64m_set_boot_arg(A64Machine *m, uint64_t v);
-/* 0.4.72: at a stop, find `text` in the kernel image, find the code that references it and dump `before`/`after` bytes of code around the first reference (up to 2 texts). */
-void a64m_nm_add_dt_name(A64Machine *m, const char *name);   /* 0.4.79: DeviceTree property name known to exist; turns the missing-name probe on */
+/* at a stop, find `text` in the kernel image, find the code that references it and dump `before`/`after` bytes of code around the first reference (up to 2 texts). */
+void a64m_nm_add_dt_name(A64Machine *m, const char *name);   /* DeviceTree property name known to exist; turns the missing-name probe on */
 void a64m_set_diag_string(A64Machine *m, unsigned idx, const char *text, uint64_t before, uint64_t after);
 void a64m_set_diag_code(A64Machine *m, uint64_t va, uint64_t len);
 void a64m_set_quiet_exc(A64Machine *m, int q);   /* skip the data-access/instruction lists of the first exception (log budget) */
-void a64m_set_block_hist(A64Machine *m, uint64_t pa, uint64_t len);   /* diagnostic: history (first 40, coalesced) of stores/first-word loads to a physical block, printed in the panic report */
+void a64m_set_block_hist(A64Machine *m, uint64_t pa, uint64_t len);   /* history (first 40, coalesced) of stores/first-word loads to a physical block, printed in the panic report */
 unsigned a64m_block_hist_count(A64Machine *m);
-void a64m_set_arg_watch(A64Machine *m, uint64_t v);   /* diagnostic: calls (BL/BLR) with x0 or x1 == v, returns with x0 == v (first 48) */
+void a64m_set_arg_watch(A64Machine *m, uint64_t v);   /* calls (BL/BLR) with x0 or x1 == v, returns with x0 == v (first 48) */
 unsigned a64m_arg_watch_count(A64Machine *m);
 void a64m_set_value_watch(A64Machine *m, uint64_t v);   /* record the first 8 stores of this 64-bit value (or its low half as a 32-bit store), wherever they go */
 void a64m_set_store_watch2(A64Machine *m, int i, uint64_t pa, uint64_t len);
 int a64m_add_unknown_mmio_named(A64Machine *m, uint64_t pa, uint64_t size, const char *label);   /* same, the log names the block */
 int a64m_unknown_set_readback(A64Machine *m, uint64_t pa);
 int a64m_unknown_set_psmirror(A64Machine *m, uint64_t pa);
-int a64m_unknown_set_modelink(A64Machine *m, uint64_t pa, uint64_t w_off, uint64_t r_off);   /* 0.4.135 */
+int a64m_unknown_set_modelink(A64Machine *m, uint64_t pa, uint64_t w_off, uint64_t r_off);   
 int a64m_unknown_lastreads(A64Machine *m, char *out, size_t cap);
-int a64m_unknown_ts_window(A64Machine *m, uint64_t block_pa, uint64_t base_off);   /* 0.4.150 range of one temperature sensor inside a block (trace only) */
-int a64m_unknown_ts_read(A64Machine *m, uint64_t block_pa, uint64_t off, uint64_t val);   /* 0.4.150 MODELLED fixed read of a sensor register */
+int a64m_unknown_ts_window(A64Machine *m, uint64_t block_pa, uint64_t base_off);   /*  range of one temperature sensor inside a block (trace only) */
+int a64m_unknown_ts_read(A64Machine *m, uint64_t block_pa, uint64_t off, uint64_t val);   /*  MODELLED fixed read of a sensor register */
 const char *a64m_tempsensor_trace(void);
 const char *a64m_i2c_trace(void);
-const char *a64m_ans_trace(void);   /* 0.4.417 */
-int a64m_unknown_rw(A64Machine *m, uint64_t pa, int w, uint64_t off, uint64_t v, uint64_t *rv);   /* 0.4.218, for tests */   /* 0.4.217 diagnostic */   /* 0.4.147 diagnostic: first accesses to the temperature sensor windows */
+const char *a64m_ans_trace(void);   
+int a64m_unknown_rw(A64Machine *m, uint64_t pa, int w, uint64_t off, uint64_t v, uint64_t *rv);   /* for tests */      /* first accesses to the temperature sensor windows */
 int a64m_unknown_set_read(A64Machine *m, uint64_t pa, uint64_t off, uint64_t val);   /* MODELLED fixed read value at an offset of an unknown block */
 int a64m_add_unknown_mmio_auto(A64Machine *m, uint64_t pa, uint64_t size, const char *label);   /* same, few accesses logged per block */
-const char *a64m_aic_info(A64Machine *m);   /* 0.4.435 */
-const char *a64m_aic_writes(A64Machine *m);   /* 0.4.235 diagnostic: distinct written AIC offsets: +off:count|OR-of-values */
+const char *a64m_aic_info(A64Machine *m);   
+const char *a64m_aic_writes(A64Machine *m);   /* distinct written AIC offsets: +off:count|OR-of-values */
 const uint8_t *a64m_pmp_fw(size_t *n);
-const char *a64m_pmp_print_trace(void);   /* 0.4.544 diagnostic */   /* 0.4.536 capture of the firmware image the kernel copies into the PMP SRAM */
+const char *a64m_pmp_print_trace(void);      /*  capture of the firmware image the kernel copies into the PMP SRAM */
 int a64m_asc_set_epmap(uint64_t cpu_pa, uint64_t map);
-int a64m_asc_add(A64Machine *m, uint64_t cpu_pa, unsigned irq, const char *tag);   /* 0.4.478 MODELLED ASC mailbox (IOP side) on the blocks cpu_pa and cpu_pa+0x8000 */
+int a64m_asc_add(A64Machine *m, uint64_t cpu_pa, unsigned irq, const char *tag);   /*  MODELLED ASC mailbox (IOP side) on the blocks cpu_pa and cpu_pa+0x8000 */
 const char *a64m_asc_log(void);
-int a64m_aic_raise(A64Machine *m, unsigned irq);   /* 0.4.234 MODELLED minimal AIC: a device raises interrupt irq (pending until unmasked) */
+int a64m_aic_raise(A64Machine *m, unsigned irq);   /*  MODELLED minimal AIC: a device raises interrupt irq (pending until unmasked) */
 int a64m_unknown_summary(A64Machine *m, char *out, size_t cap);   /* touched blocks: name reads/writes last-offset */
 int a64m_add_unknown_mmio(A64Machine *m, uint64_t pa, uint64_t size);   /* MODELLED: reads 0, writes ignored, accesses logged; behaviour of the real block is UNKNOWN */
 int a64m_add_s5l_uart(A64Machine *m, uint64_t pa, uint64_t size);   /* MODELLED Apple S5L UART at a physical address taken from the DeviceTree */
 void a64m_set_diag_data2(A64Machine *m, unsigned idx, uint64_t va, uint64_t len);   /* up to 3 windows */
 void a64m_set_pc_probe2(A64Machine *m, uint64_t pc, unsigned reg, uint64_t val);   /* second probe; dumps code at the (PAC-stripped) value of x8 */
-void a64m_set_coverage(A64Machine *m, uint64_t base, uint64_t len);   /* diagnostic: which instruction words ran */
+void a64m_set_coverage(A64Machine *m, uint64_t base, uint64_t len);   /* which instruction words ran */
 void a64m_set_dt_phys(A64Machine *m, uint64_t pa);
 void a64m_set_store_watch(A64Machine *m, uint64_t pa, uint64_t len);
 void a64m_set_mpidr(A64Machine *m, uint64_t v);
@@ -107,7 +107,7 @@ int a64m_load_raw(A64Machine *m, const uint8_t *data, size_t len, uint64_t addr)
 void a64m_mark_attempt(A64Machine *m, uint64_t virt_base, uint64_t phys_base);
 void a64m_abort(A64Machine *m, const char *why);
 void a64m_set_pc(A64Machine *m, uint64_t pc);
-/* 0.4.66: mirror new text of the kernel's message buffer (msgbuf) into the guest log; finds the buffer by its magic in RAM. */
+/* mirror new text of the kernel's message buffer (msgbuf) into the guest log; finds the buffer by its magic in RAM. */
 void a64m_msgbuf_sync(A64Machine *m);
 uint8_t *a64m_ram_at(A64Machine *m, uint64_t guest_addr, uint64_t len);
 
@@ -123,8 +123,8 @@ int  a64m_exit_code(const A64Machine *m);
 size_t a64m_log_read(A64Machine *m, size_t offset, char *buf, size_t cap);
 size_t a64m_log_size(A64Machine *m);
 /* kind 0 = everything in order, 1 = only what the guest wrote (UART / HLE output), 2 = only emulator messages. */
-void a64m_log_collapse(A64Machine *m, bool on);   /* 0.4.137: collapse identical consecutive guest lines into '[last line repeated N more times]' (attempt machines do) */
-void a64m_log_flush(A64Machine *m);                /* 0.4.137: write out the pending guest line / repeat note (end of a run) */
+void a64m_log_collapse(A64Machine *m, bool on);   /* collapse identical consecutive guest lines into '[last line repeated N more times]' (attempt machines do) */
+void a64m_log_flush(A64Machine *m);                /* write out the pending guest line / repeat note (end of a run) */
 size_t a64m_log_read_kind(A64Machine *m, int kind, size_t offset, char *buf, size_t cap);
 void a64m_log(A64Machine *m, const char *fmt, ...);
 

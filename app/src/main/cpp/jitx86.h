@@ -1,4 +1,4 @@
-/* 0.4.722 native x86_64 backend of the block cache (included by arm64.c; needs JBlk/JOp/JitSt/A64).
+/*  native x86_64 backend of the block cache (included by arm64.c; needs JBlk/JOp/JitSt/A64).
  * A block is compiled to a function  int fn(A64 *c):
  *    0 = completed, c->pc = successor      1 = stopped (exception / irq / code write), c->pc already correct
  *    2 = bail: the instruction at c->pc must be interpreted (soft-TLB miss, MMIO, code page ...)   -1 = fatal
@@ -133,7 +133,7 @@ static void x_cond(JX *x, int cc) {
  * Clobbers rcx rdx r9 r10. Mirrors jmem() (soft-TLB hit, RAM, no page crossing, RO page for stores, watch ranges, code page) */
 static void x_tlb(JX *x, unsigned n, int wr) {
     JXA *a = &x->a;
-    if (x->mmu && !x->nw && !x->c->nofast) {   /* 0.4.760 fast path: tag compare + one add (the deltas are filled by xlate for plain RAM pages; a compiled code page, a read-only page or a watch leaves them 0) */
+    if (x->mmu && !x->nw && !x->c->nofast) {   /*  fast path: tag compare + one add (the deltas are filled by xlate for plain RAM pages; a compiled code page, a read-only page or a watch leaves them 0) */
         x_mov_rr(a, 1, RDX, RAX); x_sh_ri(a, 1, 5, RDX, 12);
         x_mov_rr(a, 0, RCX, RDX); x_alu_ri(a, 0, 4, RCX, 255);
         x_bt_i(a, 1, 5, RDX, 63);                                                                   /* bts rdx,63: tag = (va>>12) | 1<<63 (equal tags imply a canonical, untagged address) */
@@ -196,7 +196,7 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
     x->ex[x->nex++] = x_jcc32(a, CC_NE);
     x_mov_rm(a, 1, RAX, RBX, OFF_STEPS); x_alu_ri(a, 1, 0, RAX, (int32_t)n); op_m(a, 0, 1, 0, 0x3B, RAX, RBX, -1, 0, OFF_LIM);          /* steps + n <= jit_lim */
     x->ex[x->nex++] = x_jcc32(a, CC_A);
-    if (!x->c->nohist) {   /* 0.4.762: nohist (default; XN_PCHIST=1 turns it off) drops the per-block diagnostics (block counter + pc history ring) */
+    if (!x->c->nohist) {   /* nohist (default; XN_PCHIST=1 turns it off) drops the per-block diagnostics (block counter + pc history ring) */
     op_m(a, 0, 1, 0, 0xFF, 0, RBX, -1, 0, OFF_DN);                                                                                  /* inc qword [rbx+jit_dn] */
     x_mov_rm(a, 0, RAX, RBX, OFF_HISTI); x_mov_rr(a, 0, RCX, RAX); x_alu_ri(a, 0, 0, RAX, 1); x_mov_mr(a, 0, RBX, OFF_HISTI, RAX); x_alu_ri(a, 0, 4, RCX, 4095);
     x_mov_ri(a, RDX, b->pc); op_m(a, 0, 1, 0, 0x89, RDX, RBX, RCX, 3, OFF_HIST);                                                    /* pc_hist[i++ & 4095] = pc */
@@ -350,7 +350,7 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
         case K_BR:
             if (x->cur_ppc == x->wpc[0] || x->cur_ppc == x->wpc[1] || x->cur_ppc == x->wpc[2] || x->cur_ppc == x->wpc[3]) goto gen_op;
             g_ld(x, 1, RAX, o->rn, 0);
-            if (o->a1 == 2 && x->hk) {   /* diagnostic ring of RETs: ret_pc[ret_i & 511] = pc, ret_x0[..] = x0, ret_i++ */
+            if (o->a1 == 2 && x->hk) {   /* ring of RETs: ret_pc[ret_i & 511] = pc, ret_x0[..] = x0, ret_i++ */
                 x_mov_rm(a, 0, RCX, RBX, (int32_t)offsetof(A64, ret_i)); x_alu_ri(a, 0, 4, RCX, 511);
                 x_mov_ri(a, RDX, x->cur_ppc); op_m(a, 0, 1, 0, 0x89, RDX, RBX, RCX, 3, (int32_t)offsetof(A64, ret_pc));
                 x_mov_rm(a, 1, RDX, RBX, OFF_X(0)); op_m(a, 0, 1, 0, 0x89, RDX, RBX, RCX, 3, (int32_t)offsetof(A64, ret_x0));
@@ -358,7 +358,7 @@ static int jx_emit(JX *x, const JBlk *b, unsigned n, int term_native) {
             }
             if (o->a1 == 1) { x_mov_ri(a, RCX, x->cur_ppc + 4); x_mov_mr(a, 1, RBX, OFF_X(30), RCX); }
             x_mov_mr(a, 1, RBX, OFF_PC, RAX); x_flush_steps(x, 1);
-            /* 0.4.759 inline cache: a hit lands in the successor's body (it checks the version and the step budget, like a direct link); a miss leaves to the dispatcher */
+            /*  inline cache: a hit lands in the successor's body (it checks the version and the step budget, like a direct link); a miss leaves to the dispatcher */
             x_mov_rr(a, 1, RCX, RAX); x_sh_ri(a, 1, 5, RCX, 2); x_alu_ri(a, 0, 4, RCX, 1023); x_sh_ri(a, 1, 4, RCX, 4);
             op_m(a, 0, 1, 0, 0x3B, RAX, RBX, RCX, 0, (int32_t)offsetof(A64, icb));
             { int jm = x_jcc8(a, CC_NE); op_m(a, 0, 1, 0, 0x8B, RCX, RBX, RCX, 0, (int32_t)offsetof(A64, icb) + 8); x_alu_rr(a, 1, 0x85, RCX, RCX); int jz = x_jcc8(a, CC_E); op_r(a, 0, 0, 0xFF, 4, RCX); x_patch8_here(a, jm); x_patch8_here(a, jz); }   /* an empty entry (body 0) is a miss */

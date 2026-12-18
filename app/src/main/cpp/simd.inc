@@ -711,7 +711,8 @@ static int simd_crypto(A64 *c, uint32_t i) {
         if (op == 1) { uint32_t t[4] = { d[0] ^ n[1], d[1] ^ n[2], d[2] ^ n[3], d[3] }, r[4];
             r[0] = rol32(t[0], 1); r[1] = rol32(t[1], 1); r[2] = rol32(t[2], 1); r[3] = rol32(t[3], 1) ^ rol32(t[0], 2); memcpy(VB(c, rd), r, 16); return 0; }
         if (op == 2) { uint32_t t[4] = { d[1], d[2], d[3], n[0] }, r[4];
-            for (int e = 0; e < 4; e++) r[e] = (ror32(t[e], 7) ^ ror32(t[e], 18) ^ (t[e] >> 3)) + d[e]; memcpy(VB(c, rd), r, 16); return 0; }
+            for (int e = 0; e < 4; e++) r[e] = (ror32(t[e], 7) ^ ror32(t[e], 18) ^ (t[e] >> 3)) + d[e];
+            memcpy(VB(c, rd), r, 16); return 0; }
         return NOT_CRYPTO;
     }
     if ((i & 0xFF208C00u) == 0x5E000000u) {                                   /* SHA1C SHA1P SHA1M SHA1SU0 SHA256H SHA256H2 SHA256SU1 */
