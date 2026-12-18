@@ -3440,3 +3440,9 @@ Same-job A/B 0.4.752 (нативный движок без HLE против с H
 - 0.4.802: diag `[el0] PROC syscalls` (exit/fork/wait4/execve/posix_spawn ring). Showed the raw-device readers (fsck) calling exit(8).
 - 0.4.803: MODELLED: the process that reads the raw device through the io HLE (fsck_hfs on the APFS container presented as disk0s1) exits with 0 instead of 8, so launchd's `fsck-safe` boot task no longer fails. Log line `[fsck] MODELLED`. Disable with `XN_NOFSCKOK`.
 - 0.4.804: the wrapper process that propagates the status (next exit(8) after the reader) is modelled too.
+
+## cleanup (branch cleanup/tidy-repo, no behaviour change)
+- Removed: README.ru.md, docs/FEASIBILITY.md, ipsw-inspect workflow and its tools, pmp_cli, v0.1 demo (a64demo, runDemo), unused XN_* switches and the dead code behind them, never-armed diagnostics (pc probe/trace, call trace, caller/ref scan, diag table, code-chain scan), 60 one-off investigation blocks of tools/boot_cli.c (162 KB -> 38 KB) and print-only investigations of the boot attempt.
+- attempt.c split: device-tree helpers moved to dt.c, shared helpers to attempt_util.h, SoC register models and kernel hooks became their own functions.
+- All compiler warnings fixed (the err/log buffers no longer truncate messages); version-history noise stripped from comments.
+- Boot attempt A/B against 4c05f7d: identical step count (3604110492), exceptions, SVC count and console output.
