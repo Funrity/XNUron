@@ -51,7 +51,7 @@ gcc -O2 -w -I"$ROOT/tests/lzfse_enc" -o "$T/lzenc" "$ROOT"/tests/lzfse_enc/*.c \
   && llvm-objcopy -O binary "$T/s.elf" "$T/s.bin" \
   && clang --target=aarch64-none-elf -c "$ROOT/tests/attempt/vecspin.S" -o "$T/v.o" && ld.lld --image-base=0 -static -nostdlib -Ttext=0 -e _start "$T/v.o" -o "$T/v.elf" && llvm-objcopy -O binary "$T/v.elf" "$T/v.bin" \
   && mkdir -p "$T/fx" && python3 -I "$ROOT/tests/ipswgen.py" "$T/fx" "$T/lzenc" "$T/k.bin" "$T/s.bin" "$T/v.bin" \
-  && gcc -O2 -Wall -Wno-misleading-indentation -Wno-sign-compare -o "$T/t_att" "$ROOT/tests/attempt_test.c" "$C/attempt.c" "$C/macho.c" "$C/machine.c" "$C/arm64.c" -lm "$C/inspect.c" "$C/img4.c" "$C/zipinfo.c" \
+  && gcc -O2 -Wall -Wno-misleading-indentation -Wno-sign-compare -o "$T/t_att" "$ROOT/tests/attempt_test.c" "$C/attempt.c" "$C/dt.c" "$C/macho.c" "$C/machine.c" "$C/arm64.c" -lm "$C/inspect.c" "$C/img4.c" "$C/zipinfo.c" \
      "$LZ/lzfse_decode.c" "$LZ/lzfse_decode_base.c" "$LZ/lzfse_fse.c" "$LZ/lzvn_decode_base.c" -lz -lpthread \
   && run "$T/t_att" "$T/fx" || fail=1
 
@@ -72,7 +72,7 @@ if command -v javac >/dev/null 2>&1; then
   step "6. JNI glue from a plain JVM (same C sources as the APK)"
   JH=${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}
   mkdir -p "$T/jni/o"
-  for f in arm64 machine macho inspect img4 zipinfo attempt lzfse/lzfse_decode lzfse/lzfse_decode_base lzfse/lzfse_fse lzfse/lzvn_decode_base; do mkdir -p "$T/jni/o";  gcc -fPIC -O2 -w -c "$C/$f.c" -I"$C" -o "$T/jni/o/$(basename $f).o"; done
+  for f in arm64 machine macho inspect img4 zipinfo attempt dt lzfse/lzfse_decode lzfse/lzfse_decode_base lzfse/lzfse_fse lzfse/lzvn_decode_base; do mkdir -p "$T/jni/o";  gcc -fPIC -O2 -w -c "$C/$f.c" -I"$C" -o "$T/jni/o/$(basename $f).o"; done
   g++ -fPIC -O2 -w -I"$JH/include" -I"$JH/include/linux" -c "$C/native-lib.cpp" -o "$T/jni/o/native.o" \
     && g++ -shared -o "$T/jni/liba64.so" "$T/jni/o"/*.o -lpthread -lz \
     && javac -d "$T/jni" "$ROOT/app/src/main/java/com/xnuron/app/Native.java" "$ROOT/tests/jni/JniSmoke.java" 2>/dev/null \

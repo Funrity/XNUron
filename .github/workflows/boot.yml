@@ -99,7 +99,7 @@ jobs:
           PG=''; [ "${{ inputs.profile }}" = true ] && PG=-pg; [ "${{ inputs.perf }}" = true ] && PG='-g -fno-omit-frame-pointer'
           LTO=-flto; [ "${{ inputs.profile }}" = true ] && LTO=
           JBB=''; [ -n "${{ inputs.jbbits }}" ] && JBB=-DJB_BITS=${{ inputs.jbbits }}
-          gcc -O3 $LTO -w $PG $JBB -I$C -o boot_cli tools/boot_cli.c $C/attempt.c $C/macho.c $C/machine.c $C/arm64.c $C/inspect.c $C/img4.c $C/zipinfo.c \
+          gcc -O3 $LTO -w $PG $JBB -I$C -o boot_cli tools/boot_cli.c $C/attempt.c $C/dt.c $C/macho.c $C/machine.c $C/arm64.c $C/inspect.c $C/img4.c $C/zipinfo.c \
             $LZ/lzfse_decode.c $LZ/lzfse_decode_base.c $LZ/lzfse_fse.c $LZ/lzvn_decode_base.c -lm -lz -lpthread
       - name: IPSW cache (only to save download time; the file comes from Apple's public server)
         uses: actions/cache@v4

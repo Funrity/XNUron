@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <strings.h>
+#include "attempt_util.h"
 #include "dmg.c"   /*  rootfs DMG reader (unity build: no build-file changes) */
 static Dmg g_dmg; static int g_dmg_ok; static char g_osname[160]; static uint64_t g_dsk_bytes, g_dsk_poff, g_dsk_plen;
 
@@ -15,15 +16,6 @@ static Dmg g_dmg; static int g_dmg_ok; static char g_osname[160]; static uint64_
 #define MAX_KERNEL       (400ull << 20)
 #define MAX_RAM          (768ull << 20)
 
-static uint16_t r16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
-static uint32_t r32(const uint8_t *p) { return (uint32_t)r16(p) | (uint32_t)r16(p + 2) << 16; }
-static uint64_t r64(const uint8_t *p) { return r32(p) | (uint64_t)r32(p + 4) << 32; }
-static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
-static bool has(const char *s, const char *sub) {
-    size_t n = strlen(sub), l = strlen(s);
-    for (size_t i = 0; i + n <= l; i++) if (!strncasecmp(s + i, sub, n)) return true;
-    return false;
-}
 
 /* ------------------------------------------------------------------ LZSS */
 size_t a64_lzss_decode(const uint8_t *src, size_t sl, uint8_t *dst, size_t cap) {
@@ -116,485 +108,6 @@ static int zip_find(A64ReadAt rd, void *ud, uint64_t total, bool (*pick)(const c
 
 static bool pick_kernel(const char *n) { return has(n, "kernelcache") && !has(n, ".plist") && !has(n, "restore"); }
 static bool pick_kernel_any(const char *n) { return has(n, "kernelcache") && !has(n, ".plist"); }
-/* iBoot-equivalent device-tree fix-up (a MODELLED subset, labelled as such in the log): in Apple's flattened tree a property
- * length with bit 31 set marks a placeholder that iBoot resolves before handing the tree over. The kernel's own walker does
- * not mask that bit, so an untouched tree makes it step 2 GiB past the property (observed: pointer 0xc0010078). Here the
- * flag is only cleared; the data bytes stay exactly as the IPSW contains them (no values are invented).
- * Layout: node = u32 nprops, u32 nchildren; property = char name[32], u32 length, data padded to 4. Returns the number of
- * flagged properties, or -1 if the blob is not a well-formed tree (then nothing is modified). */
-static int dt_walk(uint8_t *d, size_t n, size_t *pos, int depth, int apply, char *first, size_t firstcap, int *count) {
-    if (depth > 32 || *pos + 8 > n) return -1;
-    uint32_t np, nc; memcpy(&np, d + *pos, 4); memcpy(&nc, d + *pos + 4, 4); *pos += 8;
-    if (np > 4096 || nc > 4096) return -1;
-    for (uint32_t i = 0; i < np; i++) {
-        if (*pos + 36 > n) return -1;
-        uint32_t len; memcpy(&len, d + *pos + 32, 4);
-        if (len & 0x80000000u) {
-            if (!*count && first) { memcpy(first, d + *pos, 32); first[32] = 0; (void)firstcap; }
-            (*count)++;
-            if (apply) { uint32_t l2 = len & 0x7FFFFFFFu; memcpy(d + *pos + 32, &l2, 4); }
-            len &= 0x7FFFFFFFu;
-        }
-        size_t adv = 36 + (((size_t)len + 3) & ~(size_t)3);
-        if (len > n || *pos + adv > n) return -1;
-        *pos += adv;
-    }
-    for (uint32_t i = 0; i < nc; i++) if (dt_walk(d, n, pos, depth + 1, apply, first, firstcap, count) < 0) return -1;
-    return 0;
-}
-int a64_dt_fixup(uint8_t *d, size_t n, char *first_name) {
-    int cnt = 0; size_t pos = 0;
-    if (first_name) first_name[0] = 0;
-    if (dt_walk(d, n, &pos, 0, 0, first_name, 33, &cnt) < 0) return -1;
-    if (!cnt) return 0;
-    int c2 = 0; pos = 0; dt_walk(d, n, &pos, 0, 1, NULL, 0, &c2);
-    return cnt;
-}
-
-/* Second iBoot-equivalent fix-up (MODELLED): the kernel panics "unable to determine boot cpu!" unless exactly the boot CPU's node under /cpus
- * carries state = "running" (iBoot sets that). Here the first /cpus child that has a "state" property is marked "running" (same 8 bytes,
- * same length), and its "reg" is returned so the emulated MPIDR_EL1 can be made to agree with it. Every cpu node found is logged. */
-typedef struct { size_t off[96]; int n; } DtProps;
-static const uint8_t *dt_prop(const uint8_t *d, const DtProps *p, const char *name, uint32_t *len, size_t *at) {
-    for (int i = 0; i < p->n; i++) if (!strncmp((const char *)d + p->off[i], name, 32)) { uint32_t l; memcpy(&l, d + p->off[i] + 32, 4); l &= 0x7FFFFFFFu; if (len) *len = l; if (at) *at = p->off[i] + 36; return d + p->off[i] + 36; }
-    return NULL;
-}
-typedef struct { int found; int logged; uint32_t reg; char log[1500]; size_t logn; } DtCpu;
-static int dt_cpus_walk(uint8_t *d, size_t n, size_t *pos, int depth, const char *parent, DtCpu *cc) {
-    DtProps p; p.n = 0;
-    if (depth > 32 || *pos + 8 > n) return -1;
-    uint32_t np, nc; memcpy(&np, d + *pos, 4); memcpy(&nc, d + *pos + 4, 4); *pos += 8;
-    if (np > 4096 || nc > 4096) return -1;
-    for (uint32_t i = 0; i < np; i++) {
-        if (*pos + 36 > n) return -1;
-        uint32_t len; memcpy(&len, d + *pos + 32, 4); len &= 0x7FFFFFFFu;
-        size_t adv = 36 + (((size_t)len + 3) & ~(size_t)3);
-        if (len > n || *pos + adv > n) return -1;
-        if (p.n < 96) p.off[p.n++] = *pos;
-        *pos += adv;
-    }
-    char nm[33] = ""; uint32_t l = 0; const uint8_t *v = dt_prop(d, &p, "name", &l, NULL);
-    if (v) { size_t k = l < 32 ? l : 32; memcpy(nm, v, k); nm[k] = 0; }
-    if (depth == 2 && !strcmp(parent, "cpus")) {
-        uint32_t rl = 0, sl = 0; size_t sat = 0; const uint8_t *rv = dt_prop(d, &p, "reg", &rl, NULL), *sv = dt_prop(d, &p, "state", &sl, &sat);
-        uint32_t reg = 0; if (rv && rl >= 4) memcpy(&reg, rv, 4);
-        char st[16] = "-"; if (sv && sl) { size_t k = sl < 15 ? sl : 15; memcpy(st, sv, k); st[k] = 0; }
-        if (cc->logn < sizeof cc->log - 120) cc->logn += (size_t)snprintf(cc->log + cc->logn, sizeof cc->log - cc->logn, " [%s reg=0x%x state=%s]", nm, reg, st);
-        if (!cc->found && sv && sl >= 8) { memcpy(d + sat, "running\0", 8); cc->found = 1; cc->reg = reg; }
-    }
-    for (uint32_t i = 0; i < nc; i++) if (dt_cpus_walk(d, n, pos, depth + 1, nm, cc) < 0) return -1;
-    return 0;
-}
-/* Returns 1 and sets *reg if a boot cpu node was marked, 0 if none found, -1 if malformed. log gets the cpu list. */
-int a64_dt_boot_cpu(uint8_t *d, size_t n, uint32_t *reg, char *log, size_t logcap) {
-    DtCpu *cc = calloc(1, sizeof *cc); if (!cc) return -1;
-    size_t pos = 0; int r = dt_cpus_walk(d, n, &pos, 0, "", cc);
-    if (log && logcap) snprintf(log, logcap, "%s", cc->log);
-    int res = r < 0 ? -1 : cc->found; if (res == 1) *reg = cc->reg;
-    free(cc); return res;
-}
-
-
-/* Fourth iBoot-era fact taken from the tree (not invented): the console UART(s). The tree's /arm-io node carries "ranges" (child address -> SoC base) and each
- * uart* node a "reg"; the physical address is reg - child + parent. Both common layouts of "ranges" are understood (16 bytes: u32 child, u32+u32 parent, u32 size;
- * 24 bytes: u64 child, u64 parent, u64 size); anything else is logged raw and no device is made. */
-typedef struct { uint64_t child[4], parent[4], size[4]; int nent; int have; char rawr[100]; int n; uint64_t pa[3], sz[3]; char log[900]; size_t logn;
-  uint64_t want; int found; uint64_t fpa, fsz; char fname[40], fcompat[100]; A64SocNode *coll; int ncoll, maxcoll; } DtUart;
-static int dt_uart_walk(uint8_t *d, size_t n, size_t *pos, int depth, DtUart *uu) {
-    DtProps p; p.n = 0;
-    if (depth > 32 || *pos + 8 > n) return -1;
-    uint32_t np, nc; memcpy(&np, d + *pos, 4); memcpy(&nc, d + *pos + 4, 4); *pos += 8;
-    if (np > 4096 || nc > 4096) return -1;
-    for (uint32_t i = 0; i < np; i++) {
-        if (*pos + 36 > n) return -1;
-        uint32_t len; memcpy(&len, d + *pos + 32, 4); len &= 0x7FFFFFFFu;
-        size_t adv = 36 + (((size_t)len + 3) & ~(size_t)3);
-        if (len > n || *pos + adv > n) return -1;
-        if (p.n < 96) p.off[p.n++] = *pos;
-        *pos += adv;
-    }
-    char nm[33] = ""; uint32_t l = 0; const uint8_t *v = dt_prop(d, &p, "name", &l, NULL);
-    if (v) { size_t k = l < 32 ? l : 32; memcpy(nm, v, k); nm[k] = 0; }
-    if (depth == 1 && !strcmp(nm, "arm-io")) {
-        uint32_t rl = 0; const uint8_t *rv = dt_prop(d, &p, "ranges", &rl, NULL);
-        if (rv) {
-            for (uint32_t k = 0; k < rl && k < 48; k++) snprintf(uu->rawr + 2 * k, 3, "%02x", rv[k]);
-            if (rl && rl % 24 == 0) {   /* seen in a real iPhone XS tree: 48 bytes = two entries of u64 child, u64 parent, u64 size */
-                for (uint32_t k = 0; k < rl / 24 && k < 4; k++) { uint64_t q[3]; memcpy(q, rv + 24 * k, 24); uu->child[k] = q[0]; uu->parent[k] = q[1]; uu->size[k] = q[2]; uu->nent++; }
-                uu->have = 1;
-            } else if (rl && rl % 16 == 0) {   /* u32 child, u32+u32 parent, u32 size */
-                for (uint32_t k = 0; k < rl / 16 && k < 4; k++) { uint32_t w[4]; memcpy(w, rv + 16 * k, 16); uu->child[k] = w[0]; uu->parent[k] = ((uint64_t)w[1] << 32) | w[2]; uu->size[k] = w[3]; uu->nent++; }
-                uu->have = 1;
-            }
-        }
-        uu->logn += (size_t)snprintf(uu->log + uu->logn, sizeof uu->log - uu->logn, " [arm-io ranges(%u bytes)=%s -> %d entr%s%s", rl, uu->rawr, uu->nent, uu->nent == 1 ? "y" : "ies", uu->have ? "" : ", NOT UNDERSTOOD");
-        for (int k = 0; k < uu->nent; k++) uu->logn += (size_t)snprintf(uu->log + uu->logn, sizeof uu->log - uu->logn, " (child 0x%llx parent 0x%llx size 0x%llx)", (unsigned long long)uu->child[k], (unsigned long long)uu->parent[k], (unsigned long long)uu->size[k]);
-        uu->logn += (size_t)snprintf(uu->log + uu->logn, sizeof uu->log - uu->logn, "]");
-    }
-    if (depth >= 2 && !strncmp(nm, "uart", 4)) {
-        uint32_t cl = 0, rl = 0; const uint8_t *cv = dt_prop(d, &p, "compatible", &cl, NULL), *rv = dt_prop(d, &p, "reg", &rl, NULL);
-        int isuart = 0; for (uint32_t k = 0; cv && k + 4 <= cl; k++) if (!memcmp(cv + k, "uart", 4)) isuart = 1;
-        uint64_t ra = 0, rs = 0; int okr = 0;
-        if (rv && rl == 8) { uint32_t a2[2]; memcpy(a2, rv, 8); ra = a2[0]; rs = a2[1]; okr = 1; }
-        else if (rv && rl == 16) { uint64_t a2[2]; memcpy(a2, rv, 16); ra = a2[0]; rs = a2[1]; okr = 1; }
-        if (uu->logn < sizeof uu->log - 200) uu->logn += (size_t)snprintf(uu->log + uu->logn, sizeof uu->log - uu->logn, " [%s compatible-uart=%d reg=%s 0x%llx/0x%llx]", nm, isuart, okr ? "ok" : "?", (unsigned long long)ra, (unsigned long long)rs);
-        for (int k = 0; isuart && okr && k < uu->nent && uu->n < 3; k++)
-            if (ra >= uu->child[k] && ra - uu->child[k] < uu->size[k]) { uu->pa[uu->n] = ra - uu->child[k] + uu->parent[k]; uu->sz[uu->n] = rs; uu->n++; break; }
-    }
-    if (depth >= 2 && ((uu->want && !uu->found) || uu->coll)) {   /* which /arm-io node's "reg" covers the wanted physical address? */
-        uint32_t cl = 0, rl = 0; const uint8_t *cv = dt_prop(d, &p, "compatible", &cl, NULL), *rv = dt_prop(d, &p, "reg", &rl, NULL);
-        size_t esz = (rl && rl % 16 == 0) ? 16 : 8;
-        for (uint32_t o = 0; rv && o + esz <= rl && !uu->found; o += (uint32_t)esz) {
-            uint64_t ra, rs; if (esz == 16) { uint64_t a2[2]; memcpy(a2, rv + o, 16); ra = a2[0]; rs = a2[1]; } else { uint32_t a2[2]; memcpy(a2, rv + o, 8); ra = a2[0]; rs = a2[1]; }
-            for (int k = 0; k < uu->nent; k++) if (ra >= uu->child[k] && ra - uu->child[k] < uu->size[k]) {
-                uint64_t pa = ra - uu->child[k] + uu->parent[k];
-                if (uu->coll && uu->ncoll < uu->maxcoll) {   /* collect every /arm-io node with its physical range (for the stop report) */
-                    A64SocNode *sn = &uu->coll[uu->ncoll++]; memset(sn, 0, sizeof *sn); snprintf(sn->name, sizeof sn->name, "%s", nm);
-                    size_t cn = cl < sizeof sn->compat - 1 ? cl : sizeof sn->compat - 1; if (cv) memcpy(sn->compat, cv, cn); sn->compat[cn] = 0;
-                    for (size_t z = 0; z + 1 < cn; z++) if (!sn->compat[z]) sn->compat[z] = ',';
-                    sn->pa = pa; sn->size = rs;
-                }
-                if (uu->want && !uu->found && uu->want >= pa && uu->want - pa < rs) {
-                    uu->found = 1; uu->fpa = pa; uu->fsz = rs; snprintf(uu->fname, sizeof uu->fname, "%s", nm);
-                    size_t cn = cl < sizeof uu->fcompat - 1 ? cl : sizeof uu->fcompat - 1; if (cv) memcpy(uu->fcompat, cv, cn); uu->fcompat[cn] = 0;
-                    for (size_t z = 0; z + 1 < cn; z++) if (!uu->fcompat[z]) uu->fcompat[z] = ',';   /* several NUL-separated strings */
-                }
-                break;
-            }
-        }
-    }
-    for (uint32_t i = 0; i < nc; i++) if (dt_uart_walk(d, n, pos, depth + 1, uu) < 0) return -1;
-    return 0;
-}
-/* Returns the number of UARTs found (<= 3, addresses in pa/sz), -1 if the tree is malformed. log gets what was seen. */
-int a64_dt_uarts(uint8_t *d, size_t n, uint64_t *pa, uint64_t *sz, char *log, size_t logcap) {
-    DtUart *uu = calloc(1, sizeof *uu); if (!uu) return -1;
-    size_t pos = 0; int r = dt_uart_walk(d, n, &pos, 0, uu);
-    if (log && logcap) snprintf(log, logcap, "%s", uu->log);
-    int res = r < 0 ? -1 : uu->n; for (int k = 0; k < uu->n; k++) { pa[k] = uu->pa[k]; sz[k] = uu->sz[k]; }
-    free(uu); return res;
-}
-
-/* the /arm-io node whose reg range contains physical address `want`. Returns 1 found (name, compatible, base, size filled), 0 not found, -1 malformed. */
-int a64_dt_find_pa(uint8_t *d, size_t n, uint64_t want, char *name, size_t ncap, char *compat, size_t ccap, uint64_t *base, uint64_t *size) {
-    DtUart *uu = calloc(1, sizeof *uu); if (!uu) return -1;
-    uu->want = want; size_t pos = 0; int r = dt_uart_walk(d, n, &pos, 0, uu);
-    int res = r < 0 ? -1 : uu->found;
-    if (res == 1) { snprintf(name, ncap, "%s", uu->fname); snprintf(compat, ccap, "%s", uu->fcompat); *base = uu->fpa; *size = uu->fsz; }
-    free(uu); return res;
-}
-
-/* every /arm-io node that has a reg (name, compatible, physical base, size). Returns the count, -1 malformed. */
-int a64_dt_soc_nodes(uint8_t *d, size_t n, A64SocNode *out, int max) {
-    DtUart *uu = calloc(1, sizeof *uu); if (!uu) return -1;
-    uu->coll = out; uu->maxcoll = max; size_t pos = 0; int r = dt_uart_walk(d, n, &pos, 0, uu);
-    int res = r < 0 ? -1 : uu->ncoll; free(uu); return res;
-}
-
-/* first node called `node` (any depth): the length of property `prop` (*plen, -1 if absent) and a list "name:len" of all its properties. 1 found, 0 no such node, -1 malformed. */
-typedef struct { const char *node, *prop; int found; int64_t plen; char log[2800]; size_t logn; uint8_t data[512]; size_t datan; } DtNodeInfo;
-static int dt_nodeinfo_walk(uint8_t *d, size_t n, size_t *pos, int depth, DtNodeInfo *ni) {
-    DtProps p; p.n = 0;
-    if (depth > 32 || *pos + 8 > n) return -1;
-    uint32_t np, nc; memcpy(&np, d + *pos, 4); memcpy(&nc, d + *pos + 4, 4); *pos += 8;
-    if (np > 4096 || nc > 4096) return -1;
-    for (uint32_t i = 0; i < np; i++) {
-        if (*pos + 36 > n) return -1;
-        uint32_t len; memcpy(&len, d + *pos + 32, 4); len &= 0x7FFFFFFFu;
-        size_t adv = 36 + (((size_t)len + 3) & ~(size_t)3);
-        if (len > n || *pos + adv > n) return -1;
-        if (p.n < 96) p.off[p.n++] = *pos;
-        *pos += adv;
-    }
-    char nm[33] = ""; uint32_t l = 0; const uint8_t *v = dt_prop(d, &p, "name", &l, NULL);
-    if (v) { size_t k = l < 32 ? l : 32; memcpy(nm, v, k); nm[k] = 0; }
-    if (!ni->found && !strcmp(nm, ni->node)) {
-        ni->found = 1; ni->plen = -1;
-        for (int i = 0; i < p.n; i++) {
-            char pn[33]; memcpy(pn, d + p.off[i], 32); pn[32] = 0; uint32_t pl; memcpy(&pl, d + p.off[i] + 32, 4); pl &= 0x7FFFFFFFu;
-            if (!strcmp(pn, ni->prop)) { ni->plen = pl; ni->datan = pl < sizeof ni->data ? pl : sizeof ni->data; memcpy(ni->data, d + p.off[i] + 36, ni->datan); }
-            if (ni->logn < sizeof ni->log - 60) ni->logn += (size_t)snprintf(ni->log + ni->logn, sizeof ni->log - ni->logn, " %s(%u)", pn, pl);
-        }
-    }
-    for (uint32_t i = 0; i < nc; i++) if (dt_nodeinfo_walk(d, n, pos, depth + 1, ni) < 0) return -1;
-    return 0;
-}
-int a64_dt_node_info(uint8_t *d, size_t n, const char *node, const char *prop, int64_t *plen, char *log, size_t logcap) {
-    DtNodeInfo *ni = calloc(1, sizeof *ni); if (!ni) return -1;
-    ni->node = node; ni->prop = prop; size_t pos = 0; int r = dt_nodeinfo_walk(d, n, &pos, 0, ni);
-    int res = r < 0 ? -1 : ni->found; if (res == 1) { *plen = ni->plen; if (log && logcap) snprintf(log, logcap, "%s", ni->log); }
-    free(ni); return res;
-}
-
-/* the data of property `prop` of the first node called `node`, as hex 32-bit little-endian words (at most 128 words). Returns the property length, -1 absent/malformed, -2 no such node. */
-int a64_dt_node_prop_words(uint8_t *d, size_t n, const char *node, const char *prop, char *out, size_t cap) {
-    DtNodeInfo *ni = calloc(1, sizeof *ni); if (!ni) return -1;
-    ni->node = node; ni->prop = prop; size_t pos = 0; int r = dt_nodeinfo_walk(d, n, &pos, 0, ni); int64_t res;
-    if (r < 0) res = -1; else if (!ni->found) res = -2; else res = ni->plen;
-    if (res >= 0 && out && cap) { size_t o = 0; out[0] = 0;
-        for (size_t i = 0; i + 4 <= ni->datan && i < 512 && o + 12 < cap; i += 4) { uint32_t w; memcpy(&w, ni->data + i, 4); o += (size_t)snprintf(out + o, cap - o, "%s%x", i ? " " : "", w); } }
-    free(ni); return (int)res;
-}
-
-/* ApplePMGR::initDriver (ApplePMGR.cpp:843) requires, for every bridge i < "#bridges", either a property "bridge-settings-<i>" in the 'pmgr' node or bit i of "optional-bridge-mask". The IPSW tree has neither bridge-settings-<i> nor a mask covering bridge 0 (log ). MODELLED fix-up: mark every bridge that has no "bridge-settings-<i>" property as optional (set its bit in the mask, in place). Returns 1 changed, 0 nothing to change, -2 node/properties missing, -1 malformed. */
-typedef struct { int found, done; uint32_t nbr, oldm, newm, nmiss; } DtPmgr;
-static int dt_pmgr_walk(uint8_t *d, size_t n, size_t *pos, int depth, DtPmgr *pm) {
-    DtProps p; p.n = 0;
-    if (depth > 32 || *pos + 8 > n) return -1;
-    uint32_t np, nc; memcpy(&np, d + *pos, 4); memcpy(&nc, d + *pos + 4, 4); *pos += 8;
-    if (np > 4096 || nc > 4096) return -1;
-    for (uint32_t i = 0; i < np; i++) {
-        if (*pos + 36 > n) return -1;
-        uint32_t len; memcpy(&len, d + *pos + 32, 4); len &= 0x7FFFFFFFu;
-        size_t adv = 36 + (((size_t)len + 3) & ~(size_t)3);
-        if (len > n || *pos + adv > n) return -1;
-        if (p.n < 96) p.off[p.n++] = *pos;
-        *pos += adv;
-    }
-    char nm[33] = ""; uint32_t l = 0; const uint8_t *v = dt_prop(d, &p, "name", &l, NULL);
-    if (v) { size_t k = l < 32 ? l : 32; memcpy(nm, v, k); nm[k] = 0; }
-    if (!pm->done && !strcmp(nm, "pmgr")) {
-        pm->done = 1;
-        uint32_t bl = 0, ml = 0; size_t mat = 0; const uint8_t *bv = dt_prop(d, &p, "#bridges", &bl, NULL), *mv = dt_prop(d, &p, "optional-bridge-mask", &ml, &mat);
-        if (bv && mv && bl == 4 && ml == 4) {
-            memcpy(&pm->nbr, bv, 4); memcpy(&pm->oldm, mv, 4); pm->newm = pm->oldm; pm->found = 1;
-            if (pm->nbr <= 32) for (uint32_t i = 0; i < pm->nbr; i++) {
-                char key[40]; snprintf(key, sizeof key, "bridge-settings-%u", i); uint32_t kl = 0;
-                if (!dt_prop(d, &p, key, &kl, NULL)) { pm->newm |= 1u << i; pm->nmiss++; }
-            }
-            if (pm->newm != pm->oldm) memcpy(d + mat, &pm->newm, 4);   /* mat = offset of the property DATA (see dt_prop) */
-        }
-    }
-    for (uint32_t i = 0; i < nc; i++) if (dt_pmgr_walk(d, n, pos, depth + 1, pm) < 0) return -1;
-    return 0;
-}
-int a64_dt_pmgr_optional_bridges(uint8_t *d, size_t n, uint32_t *nbr, uint32_t *oldm, uint32_t *newm, uint32_t *nmiss) {
-    DtPmgr pm; memset(&pm, 0, sizeof pm); size_t pos = 0; if (dt_pmgr_walk(d, n, &pos, 0, &pm) < 0) return -1;
-    if (!pm.found) return -2;
-    *nbr = pm.nbr; *oldm = pm.oldm; *newm = pm.newm; *nmiss = pm.nmiss; return pm.newm != pm.oldm;
-}
-
-/* Third iBoot-equivalent fix-up (MODELLED): iBoot fills /chosen "random-seed" and "entropy-data" with random bytes before handing the tree over; in the
- * IPSW tree they are empty placeholders and the kernel panics "EntropyData needed %lu bytes, but got %u". Every such property that is all zero is filled
- * with bytes from the supplied generator (production: the host's OS random source). All /chosen properties are listed in the log. */
-typedef struct { int (*rng)(void *, size_t); int filled; size_t filled_bytes; char log[1500]; size_t logn; } DtEnt;
-static int dt_ent_walk(uint8_t *d, size_t n, size_t *pos, int depth, const char *parent, DtEnt *ee) {
-    DtProps p; p.n = 0;
-    if (depth > 32 || *pos + 8 > n) return -1;
-    uint32_t np, nc; memcpy(&np, d + *pos, 4); memcpy(&nc, d + *pos + 4, 4); *pos += 8;
-    if (np > 4096 || nc > 4096) return -1;
-    for (uint32_t i = 0; i < np; i++) {
-        if (*pos + 36 > n) return -1;
-        uint32_t len; memcpy(&len, d + *pos + 32, 4); len &= 0x7FFFFFFFu;
-        size_t adv = 36 + (((size_t)len + 3) & ~(size_t)3);
-        if (len > n || *pos + adv > n) return -1;
-        if (p.n < 96) p.off[p.n++] = *pos;
-        *pos += adv;
-    }
-    char nm[33] = ""; uint32_t l = 0; const uint8_t *v = dt_prop(d, &p, "name", &l, NULL);
-    if (v) { size_t k = l < 32 ? l : 32; memcpy(nm, v, k); nm[k] = 0; }
-    if (depth == 1 && !strcmp(nm, "chosen")) {
-        for (int i = 0; i < p.n; i++) {
-            char pn[33]; memcpy(pn, d + p.off[i], 32); pn[32] = 0;
-            uint32_t pl; memcpy(&pl, d + p.off[i] + 32, 4); pl &= 0x7FFFFFFFu;
-            if (ee->logn < sizeof ee->log - 60) ee->logn += (size_t)snprintf(ee->log + ee->logn, sizeof ee->log - ee->logn, " %s(%u)", pn, pl);
-            if ((!strcmp(pn, "random-seed") || !strcmp(pn, "entropy-data")) && pl) {
-                uint8_t *dat = d + p.off[i] + 36; int zero = 1; for (uint32_t k = 0; k < pl; k++) if (dat[k]) { zero = 0; break; }
-                if (zero && ee->rng && ee->rng(dat, pl) == 0) { ee->filled++; ee->filled_bytes += pl; }
-            }
-        }
-    }
-    (void)parent;
-    for (uint32_t i = 0; i < nc; i++) if (dt_ent_walk(d, n, pos, depth + 1, nm, ee) < 0) return -1;
-    return 0;
-}
-/* Returns the number of properties filled, or -1 if the tree is malformed. log receives the /chosen property list. */
-int a64_dt_entropy(uint8_t *d, size_t n, int (*rng)(void *, size_t), size_t *bytes, char *log, size_t logcap) {
-    DtEnt *ee = calloc(1, sizeof *ee); if (!ee) return -1;
-    ee->rng = rng; size_t pos = 0; int r = dt_ent_walk(d, n, &pos, 0, "", ee);
-    if (log && logcap) snprintf(log, logcap, "%s", ee->log);
-    int res = r < 0 ? -1 : ee->filled; if (bytes) *bytes = ee->filled_bytes;
-    free(ee); return res;
-}
-/* (MODELLED): add a missing uint32 property to /chosen, as iBoot would. Returns 1 added, 0 already present, -1 malformed tree / no room. */
-static int dt_chosen_find(const uint8_t *d, size_t n, size_t *pos, int depth, size_t *hdr, size_t *ins) {
-    if (depth > 32 || *pos + 8 > n) return -1;
-    size_t node = *pos; uint32_t np, nc; memcpy(&np, d + *pos, 4); memcpy(&nc, d + *pos + 4, 4); *pos += 8;
-    if (np > 4096 || nc > 4096) return -1;
-    char nm[33] = "";
-    for (uint32_t i = 0; i < np; i++) {
-        if (*pos + 36 > n) return -1;
-        uint32_t len; memcpy(&len, d + *pos + 32, 4); len &= 0x7FFFFFFFu;
-        size_t adv = 36 + (((size_t)len + 3) & ~(size_t)3);
-        if (len > n || *pos + adv > n) return -1;
-        if (!memcmp(d + *pos, "name", 5)) { size_t k = len < 32 ? len : 32; memcpy(nm, d + *pos + 36, k); nm[k] = 0; }
-        *pos += adv;
-    }
-    if (depth == 1 && !strcmp(nm, "chosen")) { *hdr = node; *ins = *pos; }
-    for (uint32_t i = 0; i < nc; i++) if (dt_chosen_find(d, n, pos, depth + 1, hdr, ins) < 0) return -1;
-    return 0;
-}
-int a64_dt_chosen_add_u32(uint8_t *d, size_t *n, size_t cap, const char *name, uint32_t val) {
-    size_t pos = 0, hdr = 0, ins = 0;
-    if (dt_chosen_find(d, *n, &pos, 0, &hdr, &ins) < 0 || !ins) return -1;
-    uint32_t np; memcpy(&np, d + hdr, 4);
-    size_t p = hdr + 8;
-    for (uint32_t i = 0; i < np; i++) {
-        uint32_t len; memcpy(&len, d + p + 32, 4); len &= 0x7FFFFFFFu;
-        if (!strncmp((const char *)d + p, name, 32)) return 0;
-        p += 36 + (((size_t)len + 3) & ~(size_t)3);
-    }
-    if (*n + 40 > cap) return -1;
-    memmove(d + ins + 40, d + ins, *n - ins);
-    memset(d + ins, 0, 32); strncpy((char *)d + ins, name, 31);
-    uint32_t l4 = 4; memcpy(d + ins + 32, &l4, 4); memcpy(d + ins + 36, &val, 4);
-    np++; memcpy(d + hdr, &np, 4);
-    *n += 40; return 1;
-}
-/* add a zero-length property `prop` to the first node called `node` (appended after its last property), if it has none. 1 added, 0 already there, -1 no room / malformed, -2 node not found. */
-typedef struct { const char *node; int found; size_t hdr, ins; } DtNodeAt;
-static int dt_nodeat_walk(uint8_t *d, size_t n, size_t *pos, int depth, DtNodeAt *na) {
-    if (depth > 32 || *pos + 8 > n) return -1;
-    size_t hdr = *pos; uint32_t np, nc; memcpy(&np, d + *pos, 4); memcpy(&nc, d + *pos + 4, 4); *pos += 8;
-    if (np > 4096 || nc > 4096) return -1;
-    char nm[33] = "";
-    for (uint32_t i = 0; i < np; i++) {
-        if (*pos + 36 > n) return -1;
-        uint32_t len; memcpy(&len, d + *pos + 32, 4); len &= 0x7FFFFFFFu;
-        size_t adv = 36 + (((size_t)len + 3) & ~(size_t)3);
-        if (len > n || *pos + adv > n) return -1;
-        if (!strncmp((const char *)d + *pos, "name", 32)) { size_t k = len < 32 ? len : 32; memcpy(nm, d + *pos + 36, k); nm[k] = 0; }
-        *pos += adv;
-    }
-    if (!na->found && !strcmp(nm, na->node)) { na->found = 1; na->hdr = hdr; na->ins = *pos; }
-    for (uint32_t i = 0; i < nc; i++) if (dt_nodeat_walk(d, n, pos, depth + 1, na) < 0) return -1;
-    return 0;
-}
-int a64_dt_node_add_empty_prop(uint8_t *d, size_t *n, size_t cap, const char *node, const char *prop) {
-    DtNodeAt na; memset(&na, 0, sizeof na); na.node = node; size_t pos = 0;
-    if (dt_nodeat_walk(d, *n, &pos, 0, &na) < 0) return -1;
-    if (!na.found) return -2;
-    uint32_t np; memcpy(&np, d + na.hdr, 4); size_t p = na.hdr + 8;
-    for (uint32_t i = 0; i < np; i++) { uint32_t len; memcpy(&len, d + p + 32, 4); len &= 0x7FFFFFFFu; if (!strncmp((const char *)d + p, prop, 32)) return 0; p += 36 + (((size_t)len + 3) & ~(size_t)3); }
-    if (*n + 36 > cap) return -1;
-    memmove(d + na.ins + 36, d + na.ins, *n - na.ins);
-    memset(d + na.ins, 0, 36); strncpy((char *)d + na.ins, prop, 31);   /* length field stays 0 */
-    np++; memcpy(d + na.hdr, &np, 4); *n += 36; return 1;
-}
-/* rename property `oldp` to `newp` in the first node whose "name" is `node` (same-size field, the value stays). Used to disable one property of a real DeviceTree without deleting data. 1 renamed, 0 not found, -1 malformed. */
-static int dt_ren_walk(uint8_t *d, size_t n, size_t *pos, int depth, const char *node, const char *oldp, const char *newp, int *done) {
-    if (depth > 32 || *pos + 8 > n) return -1;
-    uint32_t np, nc; memcpy(&np, d + *pos, 4); memcpy(&nc, d + *pos + 4, 4); *pos += 8;
-    if (np > 4096 || nc > 4096) return -1;
-    char me[40] = "?"; size_t save = *pos;
-    for (uint32_t i = 0; i < np; i++) { if (*pos + 36 > n) return -1; uint32_t l; memcpy(&l, d + *pos + 32, 4); l &= 0x7FFFFFFFu;
-        size_t adv = 36 + (((size_t)l + 3) & ~(size_t)3); if (*pos + adv > n) return -1;
-        if (!memcmp(d + *pos, "name\0", 5) && l < 39) { memcpy(me, d + *pos + 36, l); me[l] = 0; } *pos += adv; }
-    size_t after = *pos; *pos = save;
-    int all = !strcmp(node, "*");   /* node "*" = rename the property in EVERY node, *done counts them */
-    if ((all || !*done) && (all || !strcmp(me, node))) for (uint32_t i = 0; i < np; i++) { uint32_t l; memcpy(&l, d + *pos + 32, 4); l &= 0x7FFFFFFFu;
-        if (!strncmp((const char *)d + *pos, oldp, 32) && strlen(oldp) < 32) { memset(d + *pos, 0, 32); memcpy(d + *pos, newp, strlen(newp)); (*done)++; if (!all) break; }
-        *pos += 36 + (((size_t)l + 3) & ~(size_t)3); }
-    *pos = after;
-    for (uint32_t i = 0; i < nc; i++) if (dt_ren_walk(d, n, pos, depth + 1, node, oldp, newp, done) < 0) return -1;
-    return 0;
-}
-int a64_dt_prop_rename(uint8_t *d, size_t n, const char *node, const char *oldp, const char *newp) {
-    if (strlen(newp) >= 32) return -1;
-    size_t pos = 0; int done = 0;
-    if (dt_ren_walk(d, n, &pos, 0, node, oldp, newp, &done) < 0) return -1;
-    return done;
-}
-/* remove a whole node (with its subtree) called `node` from the flattened DeviceTree and fix the parent's child count. The node name is the "name" property. 1 removed (the first match), 0 not found, -1 malformed. Never removes the root. */
-static char dt_sub_compat[64];   /* "compatible" of the node dt_sub parsed last at depth of the call (set only when nm != NULL) */
-static int dt_sub(const uint8_t *d, size_t n, size_t pos, int depth, char *nm, size_t *end) {
-    if (depth > 32 || pos + 8 > n) return -1;
-    uint32_t np, nc; memcpy(&np, d + pos, 4); memcpy(&nc, d + pos + 4, 4); pos += 8;
-    if (np > 4096 || nc > 4096) return -1;
-    if (nm) { nm[0] = 0; dt_sub_compat[0] = 0; }
-    for (uint32_t i = 0; i < np; i++) {
-        if (pos + 36 > n) return -1;
-        uint32_t len; memcpy(&len, d + pos + 32, 4); len &= 0x7FFFFFFFu;
-        size_t adv = 36 + (((size_t)len + 3) & ~(size_t)3);
-        if (len > n || pos + adv > n) return -1;
-        if (nm && !strncmp((const char *)d + pos, "compatible", 32)) { size_t kk = len < 63 ? len : 63; memcpy(dt_sub_compat, d + pos + 36, kk); dt_sub_compat[kk] = 0; }
-        if (nm && !strncmp((const char *)d + pos, "name", 32)) { size_t kk = len < 32 ? len : 32; memcpy(nm, d + pos + 36, kk); nm[kk] = 0; }
-        pos += adv;
-    }
-    for (uint32_t i = 0; i < nc; i++) { size_t e2; if (dt_sub(d, n, pos, depth + 1, NULL, &e2) < 0) return -1; pos = e2; }
-    *end = pos; return 0;
-}
-static int dt_rm_walk(uint8_t *d, size_t *n, size_t hdr, int depth, const char *node) {
-    size_t pos; uint32_t np, nc; size_t e0;
-    if (depth > 32 || dt_sub(d, *n, hdr, depth, NULL, &e0) < 0) return -1;   /* validates the whole subtree before any raw read below */
-    memcpy(&np, d + hdr, 4); memcpy(&nc, d + hdr + 4, 4); pos = hdr + 8;
-    for (uint32_t i = 0; i < np; i++) { uint32_t len; memcpy(&len, d + pos + 32, 4); len &= 0x7FFFFFFFu; pos += 36 + (((size_t)len + 3) & ~(size_t)3); }
-    for (uint32_t i = 0; i < nc; i++) {
-        char nm[40]; size_t e; if (dt_sub(d, *n, pos, depth + 1, nm, &e) < 0) return -1;
-        if (!strcmp(nm, node)) { memmove(d + pos, d + e, *n - e); *n -= e - pos; nc--; memcpy(d + hdr + 4, &nc, 4); return 1; }
-        int r = dt_rm_walk(d, n, pos, depth + 1, node); if (r) return r;
-        pos = e;
-    }
-    return 0;
-}
-int a64_dt_node_remove(uint8_t *d, size_t *n, const char *node) { if (!node || !*node) return 0; return dt_rm_walk(d, n, 0, 0, node); }
-/* remove every node (max 8, first-match-first) whose name or compatible contains `sub` (case-insensitive). Names of removed nodes are appended to `log` (comma separated). Returns the count, -1 malformed. */
-static int dt_ci_has(const char *h, const char *nd) { size_t nl = strlen(nd); for (; *h; h++) { size_t i = 0; while (i < nl && h[i] && (h[i] | 0x20) == (nd[i] | 0x20)) i++; if (i == nl) return 1; } return 0; }
-static int dt_rmc_walk(uint8_t *d, size_t *n, size_t hdr, int depth, const char *sub, char *rname, size_t rcap) {
-    size_t pos, e0; uint32_t np, nc;
-    if (depth > 32 || dt_sub(d, *n, hdr, depth, NULL, &e0) < 0) return -1;
-    memcpy(&np, d + hdr, 4); memcpy(&nc, d + hdr + 4, 4); pos = hdr + 8;
-    for (uint32_t i = 0; i < np; i++) { uint32_t len; memcpy(&len, d + pos + 32, 4); len &= 0x7FFFFFFFu; pos += 36 + (((size_t)len + 3) & ~(size_t)3); }
-    for (uint32_t i = 0; i < nc; i++) {
-        char nm[40]; size_t e; if (dt_sub(d, *n, pos, depth + 1, nm, &e) < 0) return -1;
-        if (dt_ci_has(nm, sub) || dt_ci_has(dt_sub_compat, sub)) { snprintf(rname, rcap, "%s", nm); memmove(d + pos, d + e, *n - e); *n -= e - pos; nc--; memcpy(d + hdr + 4, &nc, 4); return 1; }
-        int r = dt_rmc_walk(d, n, pos, depth + 1, sub, rname, rcap); if (r) return r;
-        pos = e;
-    }
-    return 0;
-}
-int a64_dt_node_remove_match(uint8_t *d, size_t *n, const char *sub, char *log, size_t logcap) {
-    int cnt = 0; if (log && logcap) log[0] = 0; if (!sub || !*sub) return 0;
-    for (int it = 0; it < 16; it++) { char rn[40]; int r = dt_rmc_walk(d, n, 0, 0, sub, rn, sizeof rn); if (r < 0) return -1; if (!r) break; if (log && logcap) { size_t l = strlen(log); snprintf(log + l, logcap - l, "%s%s", cnt ? "," : "", rn); } cnt++; }
-    return cnt;
-}
-/* add a property of `len` zero bytes to the first node with this name; 1 added, 0 exists, -1 no room, -2 no node. */
-int a64_dt_node_add_prop(uint8_t *d, size_t *n, size_t cap, const char *node, const char *prop, const void *data, size_t len) {
-    DtNodeAt na; memset(&na, 0, sizeof na); na.node = node; size_t pos = 0;
-    if (dt_nodeat_walk(d, *n, &pos, 0, &na) < 0) return -1;
-    if (!na.found) return -2;
-    uint32_t np; memcpy(&np, d + na.hdr, 4); size_t p = na.hdr + 8;
-    for (uint32_t i = 0; i < np; i++) { uint32_t l; memcpy(&l, d + p + 32, 4); l &= 0x7FFFFFFFu; if (!strncmp((const char *)d + p, prop, 32)) return 0; p += 36 + (((size_t)l + 3) & ~(size_t)3); }
-    size_t add = 36 + ((len + 3) & ~(size_t)3);
-    if (*n + add > cap) return -1;
-    memmove(d + na.ins + add, d + na.ins, *n - na.ins);
-    memset(d + na.ins, 0, add); strncpy((char *)d + na.ins, prop, 31);
-    uint32_t l32 = (uint32_t)len; memcpy(d + na.ins + 32, &l32, 4); if (data && len) memcpy(d + na.ins + 36, data, len);
-    np++; memcpy(d + na.hdr, &np, 4); *n += add; return 1;
-}
-/* call cb(name) for every property name of every node of the flattened DeviceTree; returns the count, -1 malformed. */
-/* give an EXISTING zero-length property of the first node with this name `len` bytes of data (NULL = zeros). 1 filled, 0 absent or not empty, -1 no room/malformed, -2 no node. */
-int a64_dt_node_fill_empty_prop(uint8_t *d, size_t *n, size_t cap, const char *node, const char *prop, const void *data, size_t len) {
-    DtNodeAt na; memset(&na, 0, sizeof na); na.node = node; size_t pos = 0;
-    if (dt_nodeat_walk(d, *n, &pos, 0, &na) < 0) return -1;
-    if (!na.found) return -2;
-    uint32_t np; memcpy(&np, d + na.hdr, 4); size_t p = na.hdr + 8;
-    for (uint32_t i = 0; i < np; i++) {
-        if (p + 36 > *n) return -1;
-        uint32_t l; memcpy(&l, d + p + 32, 4); uint32_t flag = l & 0x80000000u; l &= 0x7FFFFFFFu;
-        if (!strncmp((const char *)d + p, prop, 32)) {
-            if (l != 0) return 0;
-            size_t add = (len + 3) & ~(size_t)3;
-            if (*n + add > cap) return -1;
-            memmove(d + p + 36 + add, d + p + 36, *n - (p + 36));
-            memset(d + p + 36, 0, add); if (data && len) memcpy(d + p + 36, data, len);
-            uint32_t nl = (uint32_t)len | flag; memcpy(d + p + 32, &nl, 4); *n += add; return 1;
-        }
-        p += 36 + (((size_t)l + 3) & ~(size_t)3);
-    }
-    return 0;
-}
-int a64_dt_node_add_zero_prop(uint8_t *d, size_t *n, size_t cap, const char *node, const char *prop, size_t len) { return a64_dt_node_add_prop(d, n, cap, node, prop, NULL, len); }
 static int dt_names_walk(const uint8_t *d, size_t n, size_t *pos, int depth, void (*cb)(const char *, void *), void *ud) {
     if (depth > 32 || *pos + 8 > n) return -1;
     uint32_t np, nc; memcpy(&np, d + *pos, 4); memcpy(&nc, d + *pos + 4, 4); *pos += 8; int cnt = 0;
@@ -607,59 +120,6 @@ static int dt_names_walk(const uint8_t *d, size_t n, size_t *pos, int depth, voi
     return cnt;
 }
 /* list DeviceTree nodes/properties whose name contains one of the key words (log ApplePMGRMTRSensor.cpp:131 'propery mtr_0 missing in devicetree') */
-typedef struct { char *out; size_t cap, len; int hits; } DtGrep;
-static int dt_has_kw(const char *s) { static const char *const kw[] = { "function-vbus_voltage", "function-reset", "function-bb_on", "function-external_standby", "function-vci", "function-pcie_port_control", "function-micbias-enable", "function-bb_rst" }; for (size_t i = 0; i < sizeof kw / sizeof kw[0]; i++) if (strstr(s, kw[i])) return 1; return 0; }
-/* every property (name, length, first 8 words) of the nodes called `target`, comma separated */
-static int dt_dump_node(const uint8_t *d, size_t n, size_t *pos, int depth, const char *target, char *out, size_t cap, size_t *len) {
-    if (depth > 32 || *pos + 8 > n) return -1;
-    uint32_t np, nc; memcpy(&np, d + *pos, 4); memcpy(&nc, d + *pos + 4, 4); *pos += 8;
-    char me[40] = "?"; size_t save = *pos;
-    for (uint32_t i = 0; i < np; i++) { if (*pos + 36 > n) return -1; uint32_t l; memcpy(&l, d + *pos + 32, 4); l &= 0x7FFFFFFFu;
-        if (!memcmp(d + *pos, "name\0", 5) && l < 39) { memcpy(me, d + *pos + 36, l); me[l] = 0; } *pos += 36 + (((size_t)l + 3) & ~(size_t)3); }
-    *pos = save; int hit = !strcmp(me, target);
-    for (uint32_t i = 0; i < np; i++) { char nm[33]; memcpy(nm, d + *pos, 32); nm[32] = 0; uint32_t l; memcpy(&l, d + *pos + 32, 4); l &= 0x7FFFFFFFu;
-        if (hit && *len + 200 < cap) { *len += (size_t)snprintf(out + *len, cap - *len, "%s(%u)=", nm, l);
-            for (uint32_t b = 0; b < l && b < 32 && b + 4 <= l; b += 4) { uint32_t w; memcpy(&w, d + *pos + 36 + b, 4); *len += (size_t)snprintf(out + *len, cap - *len, "%x,", w); }
-            if (l >= 4 && l <= 32 && !strncmp(nm, "name", 4)) { /* text */ }
-            *len += (size_t)snprintf(out + *len, cap - *len, " "); }
-        *pos += 36 + (((size_t)l + 3) & ~(size_t)3); }
-    for (uint32_t i = 0; i < nc; i++) { if (dt_dump_node(d, n, pos, depth + 1, target, out, cap, len) < 0) return -1; }
-    return 0;
-}
-/* every node whose AAPL,phandle equals `want` (name + compatible + parent name) */
-static int dt_find_phandle(const uint8_t *d, size_t n, size_t *pos, int depth, const char *parent, uint32_t want, char *out, size_t cap, size_t *len) {
-    if (depth > 32 || *pos + 8 > n) return -1;
-    uint32_t np, nc; memcpy(&np, d + *pos, 4); memcpy(&nc, d + *pos + 4, 4); *pos += 8;
-    char me[40] = "?", comp[48] = "?"; uint32_t ph = 0xffffffffu; size_t save = *pos;
-    for (uint32_t i = 0; i < np; i++) { if (*pos + 36 > n) return -1; uint32_t l; memcpy(&l, d + *pos + 32, 4); l &= 0x7FFFFFFFu;
-        if (!memcmp(d + *pos, "name\0", 5) && l < 39) { memcpy(me, d + *pos + 36, l); me[l] = 0; }
-        if (!memcmp(d + *pos, "compatible\0", 11) && l < 47) { memcpy(comp, d + *pos + 36, l); comp[l] = 0; }
-        if (!memcmp(d + *pos, "AAPL,phandle\0", 13) && l == 4) memcpy(&ph, d + *pos + 36, 4);
-        *pos += 36 + (((size_t)l + 3) & ~(size_t)3); }
-    (void)save;
-    if (ph == want && *len + 200 < cap) *len += (size_t)snprintf(out + *len, cap - *len, "[node '%s' compatible '%s' parent '%s'] ", me, comp, parent);
-    for (uint32_t i = 0; i < nc; i++) { if (dt_find_phandle(d, n, pos, depth + 1, me, want, out, cap, len) < 0) return -1; }
-    return 0;
-}
-static int dt_grep_walk(const uint8_t *d, size_t n, size_t *pos, int depth, const char *parent, DtGrep *g) {
-    if (depth > 32 || *pos + 8 > n) return -1;
-    uint32_t np, nc; memcpy(&np, d + *pos, 4); memcpy(&nc, d + *pos + 4, 4); *pos += 8;
-    char me[40] = "?"; size_t save = *pos;
-    for (uint32_t i = 0; i < np; i++) { if (*pos + 36 > n) return -1; uint32_t len; memcpy(&len, d + *pos + 32, 4); len &= 0x7FFFFFFFu;
-        if (!memcmp(d + *pos, "name\0", 5) && len < 39) { memcpy(me, d + *pos + 36, len); me[len] = 0; } *pos += 36 + (((size_t)len + 3) & ~(size_t)3); }
-    *pos = save;
-    if (dt_has_kw(me) && g->len + 80 < g->cap) { g->len += (size_t)snprintf(g->out + g->len, g->cap - g->len, "[node %s/%s] ", parent, me); g->hits++; }
-    for (uint32_t i = 0; i < np; i++) {
-        char nm[33]; memcpy(nm, d + *pos, 32); nm[32] = 0; uint32_t len; memcpy(&len, d + *pos + 32, 4); len &= 0x7FFFFFFFu;
-        if (dt_has_kw(nm) && g->len + 80 < g->cap) { g->len += (size_t)snprintf(g->out + g->len, g->cap - g->len, "%s/%s(%u)=", me, nm, len);
-            for (uint32_t b = 0; b < len && b < 24 && b + 4 <= len; b += 4) { uint32_t w; memcpy(&w, d + *pos + 36 + b, 4); g->len += (size_t)snprintf(g->out + g->len, g->cap - g->len, "%x,", w); } { g->len += (size_t)snprintf(g->out + g->len, g->cap - g->len, "\"%.40s\" ", (const char *)(d + *pos + 36)); }
-            if (g->len + 2 < g->cap) g->out[g->len++] = ' ', g->out[g->len] = 0;
-            g->hits++; }
-        *pos += 36 + (((size_t)len + 3) & ~(size_t)3);
-    }
-    for (uint32_t i = 0; i < nc; i++) { if (dt_grep_walk(d, n, pos, depth + 1, me, g) < 0) return -1; }
-    return 0;
-}
 static void dt_names_to_machine(const char *nm, void *ud) { a64m_nm_add_dt_name((A64Machine *)ud, nm); }
 /* (MODELLED): fixed pseudo-random bytes (xorshift64*, constant seed) instead of host entropy. Real iBoot uses a hardware RNG; with host entropy the kernel's
  * zone/KASLR randomisation changed every run, so a failing run could not be reproduced. Same bytes every run = same kernel behaviour = comparable logs. */
@@ -669,52 +129,10 @@ static int host_random(void *buf, size_t n) {
     return 0;
 }
 
-/* property data of `prop` (first occurrence anywhere in the flat tree; the 32-byte name field + length 16) set to two u64.
-   Used to fill /chosen/memory-map 'RAMDisk' = {physical address, size} once the final layout is known. 1 patched, 0 not found / length != 16, -1 ambiguous. */
-int a64_dt_patch_u64x2(uint8_t *d, size_t n, const char *prop, uint64_t a, uint64_t b) {
-    uint8_t pat[36]; memset(pat, 0, sizeof pat); strncpy((char *)pat, prop, 32); uint32_t l16 = 16; memcpy(pat + 32, &l16, 4);
-    uint8_t *hit = NULL; int cnt = 0;
-    for (size_t i = 0; i + 36 + 16 <= n; i += 4) if (!memcmp(d + i, pat, 36)) { if (!hit) hit = d + i; cnt++; }
-    if (cnt > 1) return -1;
-    if (!hit) return 0;
-    memcpy(hit + 36, &a, 8); memcpy(hit + 44, &b, 8); return 1;
-}
 
-/* BuildManifest.plist (XML text, `n` bytes, no NUL needed): the <string> after the first '<key>Path</key>' that follows the first
-   '<key>`key`</key>' whose value is a <dict>; copied to out. 1 found, 0 not found. */
-int a64_plist_first_path(const char *p, size_t n, const char *key, char *out, size_t cap) {
-    char pat[96]; snprintf(pat, sizeof pat, "<key>%s</key>", key);
-    const char *e = p + n, *k = NULL; size_t pl = strlen(pat);
-    /* the key also occurs as <key>K</key><string>Production</string> (policy lists); only the occurrence whose value is a <dict> is the entry */
-    for (const char *q = p; q + pl <= e; q++) if (!memcmp(q, pat, pl)) {
-        const char *v = q + pl; while (v < e && (*v == ' ' || *v == '\t' || *v == '\n' || *v == '\r')) v++;
-        if (v + 6 <= e && !memcmp(v, "<dict>", 6)) { k = q; break; } }
-    if (!k) return 0;
-    static const char pk[] = "<key>Path</key>"; const char *pp = NULL;
-    for (const char *q = k; q + sizeof pk - 1 <= e; q++) if (!memcmp(q, pk, sizeof pk - 1)) { pp = q + sizeof pk - 1; break; }
-    if (!pp) return 0;
-    const char *a = NULL; for (const char *q = pp; q + 8 <= e; q++) if (!memcmp(q, "<string>", 8)) { a = q + 8; break; }
-    if (!a) return 0;
-    const char *z = NULL; for (const char *q = a; q + 9 <= e; q++) if (!memcmp(q, "</string>", 9)) { z = q; break; }
-    if (!z || (size_t)(z - a) + 1 > cap) return 0;
-    memcpy(out, a, (size_t)(z - a)); out[z - a] = 0; return 1;
-}
-/* the <string> value that directly follows '<key>`key`</key>' (plain key/string pair, e.g. ProductVersion in BuildManifest.plist). 1 found, 0 not found/too long. */
-int a64_plist_string_value(const char *p, size_t n, const char *key, char *out, size_t cap) {
-    char pat[96]; snprintf(pat, sizeof pat, "<key>%s</key>", key); size_t pl = strlen(pat);
-    for (size_t i = 0; i + pl <= n; i++) if (!memcmp(p + i, pat, pl)) {
-        const char *v = p + i + pl, *e = p + n; while (v < e && (*v == ' ' || *v == '\t' || *v == '\n' || *v == '\r')) v++;
-        if (v + 8 > e || memcmp(v, "<string>", 8)) continue;
-        const char *a = v + 8, *z = NULL; for (const char *q = a; q + 9 <= e; q++) if (!memcmp(q, "</string>", 9)) { z = q; break; }
-        if (!z || (size_t)(z - a) + 1 > cap) return 0;
-        memcpy(out, a, (size_t)(z - a)); out[z - a] = 0; return 1; }
-    return 0;
-}
 /* 1 = the version string "12.x[.y]" is a supported iOS major (12), 0 = another/unparsable. Only iOS 12.x on iPhone11,4 was ever tested; the attempt still runs for anything else. */
 int a64_ios_version_supported(const char *v) { return v && v[0] == '1' && v[1] == '2' && (v[2] == '.' || v[2] == 0); }
 #define TEMPSENSOR_RAW 0x8c0ull   /* PLACEHOLDER raw reading: the kernel converts raw*100*(1/64) (double constant 0x3f90000000000000 at 0x706f4a0,  dump) -> raw 0x8c0 = 35.0 (units: 1/64 degree, ASSUMPTION) */
-static uint64_t *g_sym_a; static uint32_t *g_sym_n; static char *g_sym_str; static size_t g_sym_cnt;   /* kernelcache LC_SYMTAB (if the file carries one), sorted by address */
-static int sym_cmp(const void *x, const void *y) { uint64_t a = *(const uint64_t *)x, b = *(const uint64_t *)y; return a < b ? -1 : a > b; }
 static uint64_t g_xref[4];   /* code addresses referencing 'RAMDisk' (0,1) and 'root-matching' (2,3) */
 static const char *g_pick_name;
 static bool pick_exact(const char *n) { return g_pick_name && !strcmp(n, g_pick_name); }
@@ -780,6 +198,61 @@ static uint8_t *to_plain(A64Machine *m, const uint8_t *d, size_t n, const char *
     }
     uint8_t *o = malloc(pl ? pl : 1); if (!o) { *stop = "out of memory"; return NULL; }
     memcpy(o, p, pl); *out = pl; return o;
+}
+
+/* MODELLED SoC registers the kernel polls (values are placeholders or assumptions, each labelled in the log). */
+static void model_soc_registers(A64Machine *m, uint8_t *dt, size_t dtlen) {
+{ /* (MODELLED): the kernel code 0xfffffff008ce4e84..0x5298 (read from the logs of the headless runs): for each of 2 clusters it reads the registers +0x40, +0x60 ... +0x1e0 (step 0x20; 14 of them) of the 'pmgr' blocks 0x210e70000 / 0x211e70000; a register EQUAL to the first one is an unused slot (skipped), any other is performance state (index - 2); a used register: bit 21 = PLL on, (reg>>4)&0x1ff = multiplier, (reg&0xf)+1 = divider, frequency = multiplier/divider x 24 MHz, and that frequency must be a row of pmgr/ifane-max */
+  static const unsigned mult[4] = { 21, 31, 49, 71 };   /* x 24 MHz = 504 744 1176 1704 MHz: the first four rows of the IPSW's own ifane-max (504 744 1176 1704 2136 2376 2436 2448 2496); 4 = the entry count of the IPSW's own voltage-states2, the larger real table */
+  static const uint64_t bases[2] = { 0x210e70000ull, 0x211e70000ull };
+  int bad = 0;
+  for (int bi = 0; bi < 2; bi++) for (unsigned k = 0; k < 14; k++)
+      bad += a64m_unknown_set_read(m, bases[bi], 0x40 + 0x20 * k, (1ull << 21) | ((uint64_t)mult[k < 4 ? k : 0] * (bi ? 2u : 1u) << 4)) != 0;   /* slots 4..13 repeat the first word: unused; block 1 (the P cluster, the only one checked against ifane-max): the kernel computed multiplier x 12 MHz (freqHz=252000000 for multiplier 21), so the multiplier is doubled there */
+  LOG("[boot] MODELLED (EXPERIMENT 0.4.102, NOT verified): CPU performance-state registers: +0x40..+0x100 (step 0x20) of the pmgr blocks 0x210e70000 and 0x211e70000 read PLL words (bit 21 on, multiplier 21 31 49 71, divider 1) = 504 744 1176 1704 MHz at a 24 MHz oscillator, the first four rows of the IPSW's own pmgr/ifane-max; +0x120..+0x1e0 repeat the first word (the kernel's loop skips such slots as unused) (failures: %d). 0.4.103: for the P cluster (0x211e70000) the multipliers are doubled (42 62 98 142): headless run 0.4.102 showed the kernel computing multiplier x 12 MHz there (freqHz=252000000 for 21). ASSUMPTION: the layout is read from the kernel's code; the real chip's states are chip state UNKNOWN here; 4 states is a guess (the largest real voltage-states table of the tree has 4 entries)\n", bad); }
+{ /* (MODELLED, PLACEHOLDER values): code of the caller of MTRGetPolynom (0x8ce4140.., decoded from the  headless log) reads the 'pmgr' block 0x23d200000: 7 words +0xbc0a8..+0xbc0c0 (calibration data for the polynomial fit, which fails if any unpacked bit-field is 0) and +0xbc088/+0xbc08c/+0xbc090, from which two floats are built: v0 = bits[37:28] of {+0xbc08c,+0xbc088} x 0.125 and v1 = bits[31:24] of +0xbc08c plus bits[1:0] of +0xbc090 above them, x 0.125. They read 0, so v0 == v1 == 0 and the fit divided by zero (inf/NaN in the panic arguments). */
+  static const uint32_t cal[7] = { 0x5a5a5a5au, 0x5a5a5a5au, 0x5a5a5a5au, 0x5a5a5a5au, 0x5a5a5a5au, 0x5a5a5a5au, 0x5a5a5a5au };
+  int bad = 0;
+  for (unsigned k = 0; k < 7; k++) bad += a64m_unknown_set_read(m, 0x23d200000ull, 0xbc0a8 + 4 * k, cal[k]) != 0;
+  bad += a64m_unknown_set_read(m, 0x23d200000ull, 0xbc088, 0x80000000u) != 0;   /* v0 low 4 bits = 8 */
+  bad += a64m_unknown_set_read(m, 0x23d200000ull, 0xbc08c, 0x4800000cu) != 0;   /* v0 high 6 bits = 0x0c -> 0xc8 = 200 -> 25.0; v1 low 8 bits = 0x48 */
+  bad += a64m_unknown_set_read(m, 0x23d200000ull, 0xbc090, 0x3u) != 0;          /* v1 = 0x348 = 840 -> 105.0 */
+  LOG("[boot] MODELLED (EXPERIMENT 0.4.109, PLACEHOLDER values, NOT real fuse data): pmgr block 0x23d200000 +0xbc0a8..+0xbc0c0 read 0x5a5a5a5a (7 words, calibration input of the MTR polynomial fit) and +0xbc088/+0xbc08c/+0xbc090 = 0x80000000 / 0x4800000c / 0x3, which the kernel turns into two floats 25.0 and 105.0 (v1 != v0, so no division by zero). Real values are per-chip fuses, UNKNOWN here%s\n", bad ? " (WARNING: some could not be set)" : ""); }
+{ /* (MODELLED, ASSUMPTION): decoded kernel code 0x8ce4604..0x8ce46dc ( headless dump): to enable, it sets the low nibble of pmgr 0x23b000000+0x98000 to 0xf and then ApplePMGR::waitReg32 waits for (reg & 0x10) == 0, i.e. bit 4 is a busy/pending flag that clears. A fixed read value 0x0f (low nibble 0xf, bit 4 clear) satisfies that. */
+  int bad = a64m_unknown_set_read(m, 0x23b000000ull, 0x98000, 0x0f) != 0; bad += a64m_unknown_set_read(m, 0x23b000000ull, 0x98004, 0x0f) != 0;   /* the same function has a second branch for +0x98004 (the only two branches it has) */
+  LOG("[boot] MODELLED (ASSUMPTION 0.4.112): pmgr 0x23b000000+0x98000 and +0x98004 read 0x0f: the kernel waits for bit 4 (busy) of this register to clear after setting its low nibble to 0xf. Real timing/behaviour UNKNOWN%s\n", bad ? " (WARNING: could not be set)" : ""); }
+{ /* (MODELLED, ASSUMPTION): headless log the kernel wrote 0xC5ACCE55 (CoreSight lock access key) to physical 0x210010fb0, no RAM/device. The DT 'cpuN/reg-private' = {lo, hi} (cpu0 = 0x210010000, ... 6 cores) are the per-core debug blocks. The DT gives NO size: 0x10000 was the first ASSUMPTION,  widened it to 0x40000 (the next write went to base+0x20fb0). Reads 0, writes ignored. */
+  int nc = 0, bad = 0; char pa[400] = "";
+  for (int ci = 0; ci < 16; ci++) { char cn[16], w[64]; snprintf(cn, sizeof cn, "cpu%d", ci);
+      int pl = a64_dt_node_prop_words(dt, dtlen, cn, "reg-private", w, sizeof w); unsigned lo = 0, hi = 0;
+      if (pl != 8 || sscanf(w, "%x %x", &lo, &hi) != 2) continue;
+      uint64_t base = ((uint64_t)hi << 32) | lo; char lb[24]; snprintf(lb, sizeof lb, "%s-private", cn);
+      if (a64m_add_unknown_mmio_named(m, base, 0x40000, lb) == 0) { size_t l = strlen(pa); snprintf(pa + l, sizeof pa - l, " %s=0x%llx", cn, (unsigned long long)base); nc++; } else bad++; }
+  LOG("[boot] MODELLED (ASSUMPTION 0.4.116): %d per-core debug blocks from the DT 'cpuN/reg-private' (%s) as unknown 0x40000-byte blocks (size NOT in the DT; 0.4.116 used 0x10000, the kernel then wrote base+0x20fb0; reads 0, writes ignored). Reason: the kernel wrote the CoreSight lock key 0xC5ACCE55 to 0x210010fb0 (headless log 0.4.115)%s\n", nc, pa, bad ? " (WARNING: some could not be added)" : ""); }
+{ /* (MODELLED, ASSUMPTION): headless [cpu] state  + decoded code the kernel (_mccEnableCacheMode) spins forever on the memory controller (block 0x200000000): it writes the cache mode to +0x1c00 and polls +0x1c04 + 0x40000*k (k = 0..3) until bits 14:10 and 9:5 equal the mode. */
+  int bad = 0; for (int ch = 0; ch < 4; ch++) bad += a64m_unknown_set_modelink(m, 0x200000000ull, 0x1c00, 0x1c04 + 0x40000ull * (uint64_t)ch) != 0;
+  LOG("[boot] MODELLED (ASSUMPTION 0.4.135): memory controller 0x200000000: after the kernel writes a cache mode v to +0x1c00, +0x1c04 + 0x40000*k (4 channels) read (v<<10)|(v<<5), because _mccEnableCacheMode polls them for exactly that (headless run: a 6-instruction spin loop for 6 billion steps). Real behaviour UNKNOWN%s\n", bad ? " (WARNING: some could not be set)" : ""); }
+}
+/* Kernel-function hooks (MODELLED replacements) and the XN_* debug/A-B switches of the CPU. */
+static void install_kernel_hooks(A64Machine *m) {
+/*  MODELLED, ASSUMPTION (NOT what a real device does): the kernel's IOSecureBSDRoot asks AppleARMPE ("SecureRootName") whether the root is secure; the platform expert then WAITS for the SEP key store (the module that logs "Creating Special Keys Twice") to answer with "SecureRootCallBack". There is no SEP and no AES engine here, so that answer never comes and bsd_init never reaches launchd (log the answering branch ran 0 times). The hook answers on its behalf with the ONLY honest outcome available: it sets the "answered" flag [obj+0x10b]=1 and the "secure" result [obj+0x10c]=0, so the platform function returns kIOReturnNotPrivileged = "root NOT verified secure". The secure-root check is NOT passed and NO cryptography is faked; the kernel continues the way it does for a non-secure root. The hook fires at the first flag test, pc 0x8151c9c, specific to this kernelcache (iOS 12.0 16A366). Reversible: delete this block. */
+LOG("[boot] MODELLED hook (ASSUMPTION, 0.4.354): no SEP/AES here, so AppleARMPE's SecureRootName request is answered as 'root NOT verified secure' (kIOReturnNotPrivileged) at pc 0xfffffff008151c9c. The secure-root check is NOT passed; no cryptography is faked.\n");
+a64m_cpu(m)->wp2_pc = 0xfffffff0089a7744ull; /* entry of the ApplePMP sync-call wait: x0 = this (read vtable pointer after the run) */ (void)0; a64m_cpu(m)->fp_pc = 0xfffffff00814a8f0ull;   /* instruction after the setter call in ApplePMGR::start: x0 = setter return value */
+a64m_cpu(m)->wp_pc = 0xfffffff0082e9becull; /* entry of RTBuddy power-state method (setPowerState(state=x1, device=x2)); was the IOFunctionParent setter hook */ (void)0;   /* entry of the IOFunctionParent setter (x0 = DT nub, x1 = service); snapshots only for the call from ApplePMGR::start (lr 0x816bdcc) */
+a64m_cpu(m)->hk_pc = 0xfffffff008151c9cull;
+LOG("[boot] MODELLED hook (ASSUMPTION, 0.4.378): because the root is answered as NOT verified secure, the kernel's IOSecureBSDRoot would call its 'remove all memory devices' loop (at 0xfffffff0080eaaac), deleting md0 - the RAM disk that is the kernel root - so every later read of it fails with ENXIO (0.4.375 dump). The emulator SKIPS that loop and keeps md0. The root is still NOT claimed to be secure; no check is passed and no cryptography is faked.\n");
+/* trace the first RTBuddy::setPowerState call whose object has [+176] low 24 bits 0x94abc0 (the ANS2 RTBuddy of this DeviceTree) */
+{ A64 *cr = a64m_cpu(m); cr->ct_arm_pc = 0; cr->ct_off = ~0ull; cr->ct_val = 0xd1f800ull;  /* object address (ANS2 RTBuddy, same heap address in the last runs; [+176] low bits vary between builds) */ cr->ct_cap = 0; cr->ct_max = 400000; }
+a64m_cpu(m)->nolit = getenv("XN_LIT") == NULL;   /* the literal pool was 6% SLOWER in a same-job A/B (code and data in one cache line), so it is off unless XN_LIT=1 */
+a64m_cpu(m)->nohist = getenv("XN_PCHIST") == NULL;   /* native blocks no longer count entries nor record their pc (+4% in two same-job A/B runs); XN_PCHIST=1 brings the history back for debugging */
+a64m_cpu(m)->nofast = getenv("XN_NOFASTTLB") != NULL;   
+a64m_cpu(m)->jitfast = getenv("XN_JITSCAN") == NULL;   
+a64m_cpu(m)->nosplit = getenv("XN_NOSPLIT") != NULL;   
+a64m_cpu(m)->noic = getenv("XN_NOIC") != NULL;   
+a64m_cpu(m)->callnat = getenv("XN_CALLDIAG") == NULL;   
+{ const char *tp = getenv("XN_TRACEPC"); A64 *tc = a64m_cpu(m); while (tp && *tp && tc->trcp_n < 32) { char *e; tc->trcp[tc->trcp_n++] = 0xfffffff000000000ull | strtoull(tp, &e, 16); tp = (*e == ',' || *e == ':') ? e + 1 : e; if (e == tp - 0 && *e != ',' && *e != ':') break; } }
+a64m_cpu(m)->sha_pc = (getenv("XN_NOHLE") || getenv("XN_NOSHA")) ? 0 : 0xfffffff0081d6460ull;   /* kernel SHA-256 block function replaced by C (hash-verified, exact steps) */
+a64m_cpu(m)->hle_pc = getenv("XN_NOHLE") ? 0 : 0xfffffff007b859b4ull;   /* video-console glyph painter replaced by C (verified by hash, exact steps) */
+a64m_cpu(m)->jmp_pc = 0xfffffff0080eaaacull; a64m_cpu(m)->jmp_to = 0xfffffff0080eaaf0ull;
 }
 
 A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
@@ -956,25 +429,7 @@ A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
     if (!sys) { free(kern); free(dt); return dead("out of memory for guest RAM", "step 6", m); }
     { char b[65536]; size_t off = 0, k; while ((k = a64m_log_read(log_only, off, b, sizeof b)) > 0) { for (size_t q = 0; q < k; q += 400) { char t[401]; size_t c = k - q < 400 ? k - q : 400; memcpy(t, b + q, c); t[c] = 0; a64m_log(sys, "%s", t); } off += k; } }
     a64m_destroy(log_only); m = sys;
-    /*  MODELLED, ASSUMPTION (NOT what a real device does): the kernel's IOSecureBSDRoot asks AppleARMPE ("SecureRootName") whether the root is secure; the platform expert then WAITS for the SEP key store (the module that logs "Creating Special Keys Twice") to answer with "SecureRootCallBack". There is no SEP and no AES engine here, so that answer never comes and bsd_init never reaches launchd (log the answering branch ran 0 times). The hook answers on its behalf with the ONLY honest outcome available: it sets the "answered" flag [obj+0x10b]=1 and the "secure" result [obj+0x10c]=0, so the platform function returns kIOReturnNotPrivileged = "root NOT verified secure". The secure-root check is NOT passed and NO cryptography is faked; the kernel continues the way it does for a non-secure root. The hook fires at the first flag test, pc 0x8151c9c, specific to this kernelcache (iOS 12.0 16A366). Reversible: delete this block. */
-    LOG("[boot] MODELLED hook (ASSUMPTION, 0.4.354): no SEP/AES here, so AppleARMPE's SecureRootName request is answered as 'root NOT verified secure' (kIOReturnNotPrivileged) at pc 0xfffffff008151c9c. The secure-root check is NOT passed; no cryptography is faked.\n");
-    a64m_cpu(m)->wp2_pc = 0xfffffff0089a7744ull; /* entry of the ApplePMP sync-call wait: x0 = this (read vtable pointer after the run) */ (void)0; a64m_cpu(m)->fp_pc = 0xfffffff00814a8f0ull;   /* instruction after the setter call in ApplePMGR::start: x0 = setter return value */
-    a64m_cpu(m)->wp_pc = 0xfffffff0082e9becull; /* entry of RTBuddy power-state method (setPowerState(state=x1, device=x2)); was the IOFunctionParent setter hook */ (void)0;   /* entry of the IOFunctionParent setter (x0 = DT nub, x1 = service); snapshots only for the call from ApplePMGR::start (lr 0x816bdcc) */
-    a64m_cpu(m)->hk_pc = 0xfffffff008151c9cull;
-    LOG("[boot] MODELLED hook (ASSUMPTION, 0.4.378): because the root is answered as NOT verified secure, the kernel's IOSecureBSDRoot would call its 'remove all memory devices' loop (at 0xfffffff0080eaaac), deleting md0 - the RAM disk that is the kernel root - so every later read of it fails with ENXIO (0.4.375 dump). The emulator SKIPS that loop and keeps md0. The root is still NOT claimed to be secure; no check is passed and no cryptography is faked.\n");
-    /* trace the first RTBuddy::setPowerState call whose object has [+176] low 24 bits 0x94abc0 (the ANS2 RTBuddy of this DeviceTree) */
-    { A64 *cr = a64m_cpu(m); cr->ct_arm_pc = 0; cr->ct_off = ~0ull; cr->ct_val = 0xd1f800ull;  /* object address (ANS2 RTBuddy, same heap address in the last runs; [+176] low bits vary between builds) */ cr->ct_cap = 0; cr->ct_max = 400000; }
-    a64m_cpu(m)->nolit = getenv("XN_LIT") == NULL;   /* the literal pool was 6% SLOWER in a same-job A/B (code and data in one cache line), so it is off unless XN_LIT=1 */
-    a64m_cpu(m)->nohist = getenv("XN_PCHIST") == NULL;   /* native blocks no longer count entries nor record their pc (+4% in two same-job A/B runs); XN_PCHIST=1 brings the history back for debugging */
-    a64m_cpu(m)->nofast = getenv("XN_NOFASTTLB") != NULL;   
-    a64m_cpu(m)->jitfast = getenv("XN_JITSCAN") == NULL;   
-    a64m_cpu(m)->nosplit = getenv("XN_NOSPLIT") != NULL;   
-    a64m_cpu(m)->noic = getenv("XN_NOIC") != NULL;   
-    a64m_cpu(m)->callnat = getenv("XN_CALLDIAG") == NULL;   
-    { const char *tp = getenv("XN_TRACEPC"); A64 *tc = a64m_cpu(m); while (tp && *tp && tc->trcp_n < 32) { char *e; tc->trcp[tc->trcp_n++] = 0xfffffff000000000ull | strtoull(tp, &e, 16); tp = (*e == ',' || *e == ':') ? e + 1 : e; if (e == tp - 0 && *e != ',' && *e != ':') break; } }
-    a64m_cpu(m)->sha_pc = (getenv("XN_NOHLE") || getenv("XN_NOSHA")) ? 0 : 0xfffffff0081d6460ull;   /* kernel SHA-256 block function replaced by C (hash-verified, exact steps) */
-    a64m_cpu(m)->hle_pc = getenv("XN_NOHLE") ? 0 : 0xfffffff007b859b4ull;   /* video-console glyph painter replaced by C (verified by hash, exact steps) */
-    a64m_cpu(m)->jmp_pc = 0xfffffff0080eaaacull; a64m_cpu(m)->jmp_to = 0xfffffff0080eaaf0ull;
+    install_kernel_hooks(m);
     uint64_t kphys = A64M_IOS_RAM_BASE + kbase_off;
     for (int i = 0; i < mo.nseg; i++) {
         const A64Seg *s = &mo.seg[i];
@@ -985,45 +440,6 @@ A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
         memcpy(dst, kern + mo.slice_off + s->fileoff, s->filesize);
         LOG("[boot] step 6: %-16s %9llu bytes at physical 0x%llx (virtual 0x%llx)\n", s->name, (unsigned long long)s->filesize, (unsigned long long)pa, (unsigned long long)s->vmaddr);
     }
-    { /* where does the kernel itself mention the RAM disk / root device? Strings with a few characters of context. */
-      static const char *const kws[] = { "RAMDisk", "md0", "rd=", "rootdev", "root-matching", "mdev", "AppleRAMDisk", "Apple_HFS", "root_device", "bsd root" };
-      for (size_t ki = 0; ki < sizeof kws / sizeof *kws; ki++) { size_t kl = strlen(kws[ki]); int hits = 0; char line[700]; size_t ll = 0; ll += (size_t)snprintf(line, sizeof line, "[boot] diagnostic (changes nothing): kernel strings containing '%s':", kws[ki]);
-        for (size_t i = 0; i + kl <= klen && hits < 8; i++) if (!memcmp(kern + i, kws[ki], kl)) {
-            size_t a = i, e = i + kl; while (a > 0 && i - a < 60 && kern[a - 1] >= 32 && kern[a - 1] < 127) a--; while (e < klen && e - i < 80 && kern[e] >= 32 && kern[e] < 127) e++;
-            if (e - a > 150) continue;
-            ll += (size_t)snprintf(line + ll, sizeof line - ll, " [%.*s]", (int)(e - a), kern + a); hits++; if (ll > 560) break; i = e; }
-        LOG("%s (%d)\n", line, hits); } }
-    { /* where does the kernel build the RTKit "bad version" pattern 0x0badffff? Instructions MOVK Wd,#0xbad,LSL #16 and their virtual addresses. */
-      char ln[800]; size_t lw = (size_t)snprintf(ln, sizeof ln, "[boot] diagnostic (changes nothing, 0.4.480): MOVK w,#0xbad,lsl#16 at virtual:"); int nh2 = 0;
-      for (int q = 0; q < mo.nseg && nh2 < 12; q++) { const A64Seg *g = &mo.seg[q];
-        for (uint64_t off = 0; off + 4 <= g->filesize && nh2 < 12; off += 4) { size_t fi = mo.slice_off + g->fileoff + off; if (fi + 4 > klen) break; uint32_t w = (uint32_t)kern[fi] | (uint32_t)kern[fi + 1] << 8 | (uint32_t)kern[fi + 2] << 16 | (uint32_t)kern[fi + 3] << 24;
-          if ((w & 0x7fe00000u) == 0x72a00000u && ((w >> 5) & 0xffff) == 0xbad) { lw += (size_t)snprintf(ln + lw, sizeof ln - lw, " 0x%llx", (unsigned long long)(g->vmaddr + off)); nh2++; } } }
-      LOG("%s (%d)\n", ln, nh2); }
-    { /* BL/B call sites of the IOFunctionParent name builder 0x814a870 and the waiter 0x814a8f0 */
-      static const uint64_t tg[2] = { 0xfffffff00814a870ull, 0xfffffff00814a8f0ull };
-      for (int ti = 0; ti < 2; ti++) { char ln[900]; size_t lw = (size_t)snprintf(ln, sizeof ln, "[boot] diagnostic (changes nothing, 0.4.508): callers (BL) of 0x%llx:", (unsigned long long)tg[ti]); int nh2 = 0;
-        for (int q = 0; q < mo.nseg && nh2 < 40; q++) { const A64Seg *g = &mo.seg[q]; if (!(g->initprot & 4)) continue;
-          for (uint64_t off = 0; off + 4 <= g->filesize && nh2 < 40; off += 4) { size_t fi = mo.slice_off + g->fileoff + off; if (fi + 4 > klen) break; uint32_t w = (uint32_t)kern[fi] | (uint32_t)kern[fi + 1] << 8 | (uint32_t)kern[fi + 2] << 16 | (uint32_t)kern[fi + 3] << 24;
-            if ((w & 0xfc000000u) != 0x94000000u) continue;
-            int64_t im = (int64_t)(w & 0x3ffffffu); if (im & 0x2000000) im -= 0x4000000;
-            if (g->vmaddr + off + (uint64_t)(im * 4) == tg[ti]) { lw += (size_t)snprintf(ln + lw, sizeof ln - lw, " 0x%llx", (unsigned long long)(g->vmaddr + off)); nh2++; } } }
-        LOG("%s (%d)\n", ln, nh2); } }
-    { /* who uses the PMGR callback 0x89a7690 and waiter 0x89a7740? BL/B callers plus 8-byte data words whose low 32 bits equal the address (vtable slots / registered callbacks; PAC bits ignored) with neighbouring words */
-      static const uint64_t tg[3] = { 0xfffffff0089a7690ull, 0xfffffff0089a7740ull, 0xfffffff0089a7744ull };
-      for (int ti = 0; ti < 3; ti++) { char ln[1600]; size_t lw = (size_t)snprintf(ln, sizeof ln, "[boot] diagnostic (changes nothing, 0.4.540): refs to 0x%llx: BL from", (unsigned long long)tg[ti]); int nh2 = 0, nd = 0;
-        for (int q = 0; q < mo.nseg && nh2 < 12; q++) { const A64Seg *g = &mo.seg[q]; if (!(g->initprot & 4)) continue;
-          for (uint64_t off = 0; off + 4 <= g->filesize && nh2 < 12; off += 4) { size_t fi = mo.slice_off + g->fileoff + off; if (fi + 4 > klen) break; uint32_t w; memcpy(&w, kern + fi, 4);
-            if ((w & 0x7c000000u) != 0x14000000u) continue;
-            int64_t im = (int64_t)(w & 0x3ffffffu); if (im & 0x2000000) im -= 0x4000000;
-            if (g->vmaddr + off + (uint64_t)(im * 4) == tg[ti]) { lw += (size_t)snprintf(ln + lw, sizeof ln - lw, " 0x%llx", (unsigned long long)(g->vmaddr + off)); nh2++; } } }
-        lw += (size_t)snprintf(ln + lw, sizeof ln - lw, "; data words:");
-        for (int q = 0; q < mo.nseg && nd < 4; q++) { const A64Seg *g = &mo.seg[q]; if (g->initprot & 4) continue;
-          for (uint64_t off = 0; off + 8 <= g->filesize && nd < 4; off += 8) { size_t fi = mo.slice_off + g->fileoff + off; if (fi + 8 > klen) break; uint64_t v; memcpy(&v, kern + fi, 8);
-            if ((v & 0xffffffffull) != (tg[ti] & 0xffffffffull)) continue;
-            lw += (size_t)snprintf(ln + lw, sizeof ln - lw, " [0x%llx:", (unsigned long long)(g->vmaddr + off));
-            for (int64_t d = -8; d <= 8; d++) { int64_t o2 = (int64_t)off + d * 8; if (o2 < 0 || (uint64_t)o2 + 8 > g->filesize || mo.slice_off + g->fileoff + (uint64_t)o2 + 8 > klen) continue; uint64_t v2; memcpy(&v2, kern + mo.slice_off + g->fileoff + (uint64_t)o2, 8); lw += (size_t)snprintf(ln + lw, sizeof ln - lw, "%s%llx", d == 0 ? " >" : " ", (unsigned long long)(v2 & 0xffffffffull)); }
-            lw += (size_t)snprintf(ln + lw, sizeof ln - lw, "]"); nd++; } }
-        LOG("%s (%d BL, %d data)\n", ln, nh2, nd); } }
     { /* code that references the strings 'RAMDisk' and 'root-matching' (ADRP+ADD pairs); the first hit of each gets a code dump window */
       static const char *const xs[] = { "EndpointNN", "RTBuddyEndpointService" };   
       for (int xi = 0; xi < 2; xi++) { size_t kl = strlen(xs[xi]) + 1; uint64_t sva = 0;
@@ -1055,73 +471,6 @@ A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
         for (int q = 0; q < mo.nseg && !okd; q++) { const A64Seg *g = &mo.seg[q]; if (a >= g->vmaddr && a + 0x80 <= g->vmaddr + g->filesize && mo.slice_off + g->fileoff + (a - g->vmaddr) + 0x80 <= klen) { okd = 1;
             for (int w = 0; w < 32; w++) { uint32_t x; memcpy(&x, kern + mo.slice_off + g->fileoff + (a - g->vmaddr) + 4 * (uint64_t)w, 4); dn += (size_t)snprintf(dl + dn, sizeof dl - dn, " %08x", x); } } }
         if (okd) LOG("%s\n", dl); } }
-    { /* printable strings of the kernelcache that contain 'nvram' (any case), distinct, with file offsets: which classes / properties does this kernel have for NVRAM? */
-      char nl[7000]; size_t nn = (size_t)snprintf(nl, sizeof nl, "[boot] diagnostic (changes nothing): kernelcache strings containing Endpoint (0.4.528, file offset:string):"); int cnt = 0; static uint64_t seenh[512];
-      for (size_t o = 0; o + 16 < klen && cnt < 120 && nn < sizeof nl - 200; o++) {
-        if (memcmp(kern + o, "Endpoint", 8) && memcmp(kern + o, "%sEndpoint", 10) && memcmp(kern + o, "Endpoint%", 9)) continue;   /* Endpoint name format strings */      /* ApplePMGR strings */   /* RTBuddy firmware service strings */   /* 'aic,' (DT compatible) or 'pleint' (AppleInterrupt...) */
-        size_t b = o; while (b > 0 && o - b < 60 && kern[b - 1] >= 32 && kern[b - 1] < 127) b--;
-        size_t e = o; while (e < klen && e - o < 80 && kern[e] >= 32 && kern[e] < 127) e++;
-        if (e - b < 6) continue;
-        uint64_t h = 1469598103934665603ull; for (size_t q = b; q < e; q++) h = (h ^ kern[q]) * 1099511628211ull;
-        int dup = 0; for (int q = 0; q < cnt && q < 512; q++) if (seenh[q] == h) { dup = 1; break; } if (dup) { o = e; continue; }
-        seenh[cnt] = h; cnt++; nn += (size_t)snprintf(nl + nn, sizeof nl - nn, " %zx:%.*s |", b, (int)(e - b), (const char *)kern + b); o = e; }
-      LOG("%s (%d)\n", nl, cnt); }
-    { /* where does the kernel call IOService::publishResource? Find the string "_publishIOResource: " (AppleCredentialManager), its ADRP+ADD xrefs, and dump the code around the first two (0x1c0 bytes before .. 0x200 after) so the bl to publishResource can be identified offline. */
-      static const char key[] = "IOFunctionParent%08X"; uint64_t saddr = 0;
-      for (size_t o = 1; o + sizeof key < klen && !saddr; o++) if (kern[o - 1] == 0 && !memcmp(kern + o, key, sizeof key - 1)) for (int q = 0; q < mo.nseg; q++) { const A64Seg *g = &mo.seg[q]; if (mo.slice_off + g->fileoff <= o && o < mo.slice_off + g->fileoff + g->filesize) { saddr = g->vmaddr + (o - mo.slice_off - g->fileoff); break; } }
-      LOG("[boot] diagnostic (changes nothing): string IOInterruptController%%08X (key) at virtual 0x%llx (0.4.411)\n", (unsigned long long)saddr);
-      int nx = 0;
-      for (int q = 0; q < mo.nseg && saddr && nx < 6; q++) { const A64Seg *g = &mo.seg[q]; if (!(g->initprot & 4) || mo.slice_off + g->fileoff + g->filesize > klen) continue;
-        for (uint64_t o = 0; o + 8 <= g->filesize && nx < 6; o += 4) { uint64_t pc = g->vmaddr + o; uint32_t w1, w2; memcpy(&w1, kern + mo.slice_off + g->fileoff + o, 4); memcpy(&w2, kern + mo.slice_off + g->fileoff + o + 4, 4);
-          if ((w1 & 0x9f000000u) != 0x90000000u || (w2 & 0xffc00000u) != 0x91000000u || (w1 & 31) != ((w2 >> 5) & 31)) continue;
-          int64_t imm = (int64_t)((((w1 >> 5) & 0x7ffffu) << 2) | ((w1 >> 29) & 3)); if (imm & 0x100000) imm -= 0x200000;
-          uint64_t tgt = ((pc & ~0xfffull) + (uint64_t)(imm << 12)) + ((w2 >> 10) & 0xfff); if (tgt != saddr) continue;   /* exact target */
-          nx++; LOG("[boot] diagnostic (changes nothing): xref #%d of the key string (0.4.431) at pc 0x%llx\n", nx, (unsigned long long)pc);
-          for (uint64_t a2 = (pc - 0x1c0) & ~0x7full; a2 < pc + 0x100; a2 += 0x80) { char dl[1200]; size_t dn = (size_t)snprintf(dl, sizeof dl, "[stop] code 0x%llx (kernel image dump 0.4.127):", (unsigned long long)a2);
-            if (a2 >= g->vmaddr && a2 + 0x80 <= g->vmaddr + g->filesize) { for (int w = 0; w < 32; w++) { uint32_t x; memcpy(&x, kern + mo.slice_off + g->fileoff + (a2 - g->vmaddr) + 4 * (uint64_t)w, 4); dn += (size_t)snprintf(dl + dn, sizeof dl - dn, " %08x", x); } LOG("%s\n", dl); } } } } }
-    { /* callers (BL) of the functions that build/use "IOFunctionParent%08X": 0x814a870 (name builder) and 0x814a944 (waiter) and of 0x814a8ec (wrapper) */
-      static const uint64_t tg[3] = { 0xfffffff00814a7a0ull, 0xfffffff00814a870ull, 0xfffffff00814a944ull };   /* 0x814a7a0 = the function that SETS IOFunctionParent%08X (getProperty phandle -> name -> this->setProperty) */ char cl[1500]; size_t cn = 0; int cnt[3] = { 0, 0, 0 };
-      cn += (size_t)snprintf(cl, sizeof cl, "[boot] diagnostic (changes nothing): BL/B callers of 0x814a7a0 [0] / 0x814a870 [1] / 0x814a944 [2] (0.4.457):");
-      for (int q = 0; q < mo.nseg; q++) { const A64Seg *g = &mo.seg[q]; if (!(g->initprot & 4) || mo.slice_off + g->fileoff + g->filesize > klen) continue;
-        for (uint64_t o = 0; o + 4 <= g->filesize; o += 4) { uint32_t w; memcpy(&w, kern + mo.slice_off + g->fileoff + o, 4); if ((w & 0xfc000000u) != 0x94000000u) continue; int64_t im = (int64_t)(w & 0x3ffffffu); if (im & 0x2000000) im -= 0x4000000; uint64_t t = g->vmaddr + o + (uint64_t)(im * 4);
-          for (int k = 0; k < 3; k++) if (t == tg[k] && cnt[k] < 8 && cn < sizeof cl - 60) { cnt[k]++; cn += (size_t)snprintf(cl + cn, sizeof cl - cn, " [%d]0x%llx", k, (unsigned long long)(g->vmaddr + o)); } } }
-      LOG("%s\n", cl); }
-    { /* all printable strings (>=3 chars) in two kernelcache windows around the NVRAM controller class names (offsets from ): which names does AppleARMCHRPNVRAM / IONVRAMController sit next to? */
-      static const size_t win[2][2] = { { 0x4d2080, 0x4d2300 }, { 0x4cfe00, 0x4d0000 } }; char wl[3500]; size_t wn = 0;
-      for (int wi = 0; wi < 2; wi++) { wn += (size_t)snprintf(wl + wn, sizeof wl - wn, "[boot] diagnostic (changes nothing): kernelcache strings in file window 0x%zx..0x%zx (0.4.410):", win[wi][0], win[wi][1]);
-        for (size_t o = win[wi][0]; o < win[wi][1] && o < klen && wn < sizeof wl - 150;) { size_t e = o; while (e < klen && e < win[wi][1] && kern[e] >= 32 && kern[e] < 127) e++; if (e - o >= 3) { wn += (size_t)snprintf(wl + wn, sizeof wl - wn, " %.*s |", (int)(e - o), (const char *)kern + o); o = e; } else o++; }
-        wn += (size_t)snprintf(wl + wn, sizeof wl - wn, "\n"); }
-      LOG("%s", wl); }
-    if (g_xref[0] && g_xref[2]) { /* the code between/around the two references, straight from the kernel image (the run no longer stops, so no stop-report dump) */
-      uint64_t hi0 = (g_xref[0] > g_xref[2] ? g_xref[0] : g_xref[2]) + 0x1c0, lo = 0xfffffff00863fc00ull, hi = 0xfffffff00863fc00ull;   /* dump done; was hi=..fe80, spin loop 0x863fe1c..0x863fe30 (headless [cpu] state after the root mount), caller lr 0x863fc90 */ (void)hi0;   /* the part after the  window (0x80e9fac..) */
-      static const uint64_t rg[6][2] = { { 0xfffffff007b85760ull, 0xfffffff007b85900ull },{ 0xfffffff007b85900ull, 0xfffffff007b85aa0ull },{ 0xfffffff007b85aa0ull, 0xfffffff007b85c40ull },{ 0,0 },{ 0,0 },{ 0,0 } };                                          /* code around the OFF 0x270 loaders in RTBuddy/PM regions */   /* caller of the resource wait (return 0x82e94ec, RTBuddy::_createReporters region) */   /* code around the kernel place that builds 0x0badffff (movk at 0x7c2945c) */   /* PMP ASC start code (CPU_CONTROL write 0x82e0708, mailbox 0x10c write 0x82e0580) */   /* ApplePMGR::start-like function around 0x816bdc8 (setter call) .. 0x816be24 */   /* waiter 806cb60 and its PMGR callers */   /* AppleA7IOP::start (entry unknown, return address 0x82db9e8 inside) */   /* AppleANS2NVMeController::start 0x8cbf6b4-0x8cbfc88 in full */   /* stack of AppleA7IOP::start thread: 80bc488, 80639a0, 8063c44, 7a5a3e0 */   /* the lck_mtx code where the newest never-before-executed instructions are ( [new]) */ (void)lo; (void)hi;
-      for (int ri = 0; ri < 6; ri++) for (uint64_t a = rg[ri][0]; a < rg[ri][1]; a += 0x80) { char dl[1200]; size_t dn = (size_t)snprintf(dl, sizeof dl, "[stop] code 0x%llx (kernel image dump 0.4.127):", (unsigned long long)a); int okd = 0;
-        for (int q = 0; q < mo.nseg && !okd; q++) { const A64Seg *g = &mo.seg[q]; if (a >= g->vmaddr && a + 0x80 <= g->vmaddr + g->filesize && mo.slice_off + g->fileoff + (a - g->vmaddr) + 0x80 <= klen) { okd = 1;
-            for (int w = 0; w < 32; w++) { uint32_t x; memcpy(&x, kern + mo.slice_off + g->fileoff + (a - g->vmaddr) + 4 * (uint64_t)w, 4); dn += (size_t)snprintf(dl + dn, sizeof dl - dn, " %08x", x); } } }
-        if (okd) LOG("%s\n", dl); } }
-    if (g_xref[0] && g_xref[2]) { /* strings referenced (ADRP+ADD) by that window, in address order: which DT properties / boot-args does the root selection read? */
-      static const uint64_t sw[4] = { 0xfffffff008ca0000ull, 0xfffffff008d24000ull, 0xfffffff008d25000ull, 0xfffffff008d26000ull }; uint64_t lo = sw[0], hi = sw[0] + 0x1000; char sl[12000]; size_t sn = 0; int nsr = 0;
-      sn += (size_t)snprintf(sl, sizeof sl, "[boot] diagnostic (changes nothing): strings referenced (0.4.154) by 0x%llx / 0x%llx / 0x%llx / 0x%llx (+0x200 each, @=low address bits of the referencing code):", (unsigned long long)sw[0], (unsigned long long)sw[1], (unsigned long long)sw[2], (unsigned long long)sw[3]); (void)lo; (void)hi;
-      for (int q = 0; q < mo.nseg; q++) { const A64Seg *g = &mo.seg[q]; if (!(g->initprot & 4) || mo.slice_off + g->fileoff + g->filesize > klen) continue;
-        for (uint64_t o = 0; o + 8 <= g->filesize; o += 4) { uint64_t pc = g->vmaddr + o; { int inw = 0; for (int wq = 0; wq < 4; wq++) if (pc >= sw[wq] && pc < sw[wq] + 0x1000) inw = 1; if (!inw) continue; }
-            uint32_t w1, w2; memcpy(&w1, kern + mo.slice_off + g->fileoff + o, 4); memcpy(&w2, kern + mo.slice_off + g->fileoff + o + 4, 4);
-            if ((w1 & 0x9f000000u) != 0x90000000u || (w2 & 0xffc00000u) != 0x91000000u || (w1 & 31) != ((w2 >> 5) & 31)) continue;
-            int64_t imm = (int64_t)((((w1 >> 5) & 0x7ffffu) << 2) | ((w1 >> 29) & 3)); if (imm & 0x100000) imm -= 0x200000;
-            uint64_t tgt = ((pc & ~0xfffull) + (uint64_t)(imm << 12)) + ((w2 >> 10) & 0xfff);
-            for (int r = 0; r < mo.nseg; r++) { const A64Seg *h = &mo.seg[r]; if (tgt >= h->vmaddr && tgt < h->vmaddr + h->filesize && mo.slice_off + h->fileoff + (tgt - h->vmaddr) < klen) {
-                const uint8_t *sp = kern + mo.slice_off + h->fileoff + (tgt - h->vmaddr); size_t L = 0; while (L < 70 && tgt - h->vmaddr + L < h->filesize && sp[L] >= 32 && sp[L] < 127) L++;
-                if (L >= 3 && sp[L] == 0 && sn + L + 30 < sizeof sl) { sn += (size_t)snprintf(sl + sn, sizeof sl - sn, " @%llx=[%.*s]", (unsigned long long)(pc & 0xfffff), (int)L, sp); nsr++; } break; } } } }
-      LOG("%s (%d)\n", sl, nsr); }
-    { /* does the kernelcache carry a symbol table (LC_SYMTAB)? If yes, keep it so that addresses in the headless log can be named */
-      const uint8_t *hd = kern + mo.slice_off; uint32_t nc = mo.ncmds, symoff = 0, nsyms = 0, stroff = 0, strsize = 0; size_t po = 32;
-      for (uint32_t ci = 0; ci < nc && mo.slice_off + po + 8 <= klen; ci++) { uint32_t cmd, cs; memcpy(&cmd, hd + po, 4); memcpy(&cs, hd + po + 4, 4); if (cs < 8) break; if (cmd == 2 && mo.slice_off + po + 24 <= klen) { memcpy(&symoff, hd + po + 8, 4); memcpy(&nsyms, hd + po + 12, 4); memcpy(&stroff, hd + po + 16, 4); memcpy(&strsize, hd + po + 20, 4); } po += cs; }
-      uint64_t nok = 0; if (nsyms && nsyms < 4000000u && (uint64_t)symoff + (uint64_t)nsyms * 16 <= klen - mo.slice_off && (uint64_t)stroff + strsize <= klen - mo.slice_off && strsize) {
-        uint64_t *tmp = malloc(sizeof(uint64_t) * 2 * nsyms); g_sym_str = malloc(strsize + 1);
-        if (tmp && g_sym_str) { memcpy(g_sym_str, hd + stroff, strsize); g_sym_str[strsize] = 0;
-          for (uint32_t k = 0; k < nsyms; k++) { const uint8_t *e = hd + symoff + (uint64_t)k * 16; uint32_t sx; uint64_t val; memcpy(&sx, e, 4); memcpy(&val, e + 8, 8); if ((e[4] & 0x0e) != 0x0e || !val || sx >= strsize || !g_sym_str[sx]) continue; tmp[nok * 2] = val; tmp[nok * 2 + 1] = sx; nok++; }
-          qsort(tmp, nok, 16, sym_cmp); g_sym_a = malloc(8 * (nok + 1)); g_sym_n = malloc(4 * (nok + 1)); if (g_sym_a && g_sym_n) { for (uint64_t k = 0; k < nok; k++) { g_sym_a[k] = tmp[k * 2]; g_sym_n[k] = (uint32_t)tmp[k * 2 + 1]; } g_sym_cnt = nok; } }
-        free(tmp); }
-      LOG("[boot] diagnostic (changes nothing): kernelcache symbol table: LC_SYMTAB %s, %u entries, %llu usable named section symbols\n", symoff ? "present" : "absent", nsyms, (unsigned long long)g_sym_cnt); }
     uint64_t entry_v = mo.thread_pc, entry_p = kphys + (entry_v - mo.lowest_vm);
     { /* personalities that mention ascwrap / RTBuddyService / ANS2 in the prelink plist */
       static const char *const pats[] = { "<key>ApplePMP</key>", "<string>ApplePMP<", "<key>ApplePMPControlFunction</key>", "<string>ApplePMPControlFunction<" };   
@@ -1306,61 +655,7 @@ A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
           LOG("[boot] MODELLED (ASSUMPTION 0.4.110): %d 'pmgr' blocks: a written register reads back with bits 7:4 = bits 3:0 (power state: requested -> current), unwritten read 0. Reason: ApplePMGR::waitReg32 (ApplePMGR.cpp:3241) waited for (reg & 0xf0) == 0xf0 at pmgr 0x23b000000+0x802d8 after requesting state 0xf (headless log 0.4.109). No real delay or failure of the hardware is modelled\n", npsm);
           LOG("[boot] MODELLED: 'dapf' blocks ('dapf-aop' and %d more) read back the last value written to a register (0 if none). Reason (the kernel's own code, AppleDAPF.cpp:158): it writes 0x80000001 to +0x0 and requires to read the same value back. ASSUMPTION: this is only a read-back, the real DAPF filter behaviour is NOT modelled\n", ndapf); }
     }
-    { /* (MODELLED): the kernel code 0xfffffff008ce4e84..0x5298 (read from the logs of the headless runs): for each of 2 clusters it reads the registers +0x40, +0x60 ... +0x1e0 (step 0x20; 14 of them) of the 'pmgr' blocks 0x210e70000 / 0x211e70000; a register EQUAL to the first one is an unused slot (skipped), any other is performance state (index - 2); a used register: bit 21 = PLL on, (reg>>4)&0x1ff = multiplier, (reg&0xf)+1 = divider, frequency = multiplier/divider x 24 MHz, and that frequency must be a row of pmgr/ifane-max */
-      static const unsigned mult[4] = { 21, 31, 49, 71 };   /* x 24 MHz = 504 744 1176 1704 MHz: the first four rows of the IPSW's own ifane-max (504 744 1176 1704 2136 2376 2436 2448 2496); 4 = the entry count of the IPSW's own voltage-states2, the larger real table */
-      static const uint64_t bases[2] = { 0x210e70000ull, 0x211e70000ull };
-      int bad = 0;
-      for (int bi = 0; bi < 2; bi++) for (unsigned k = 0; k < 14; k++)
-          bad += a64m_unknown_set_read(m, bases[bi], 0x40 + 0x20 * k, (1ull << 21) | ((uint64_t)mult[k < 4 ? k : 0] * (bi ? 2u : 1u) << 4)) != 0;   /* slots 4..13 repeat the first word: unused; block 1 (the P cluster, the only one checked against ifane-max): the kernel computed multiplier x 12 MHz (freqHz=252000000 for multiplier 21), so the multiplier is doubled there */
-      LOG("[boot] MODELLED (EXPERIMENT 0.4.102, NOT verified): CPU performance-state registers: +0x40..+0x100 (step 0x20) of the pmgr blocks 0x210e70000 and 0x211e70000 read PLL words (bit 21 on, multiplier 21 31 49 71, divider 1) = 504 744 1176 1704 MHz at a 24 MHz oscillator, the first four rows of the IPSW's own pmgr/ifane-max; +0x120..+0x1e0 repeat the first word (the kernel's loop skips such slots as unused) (failures: %d). 0.4.103: for the P cluster (0x211e70000) the multipliers are doubled (42 62 98 142): headless run 0.4.102 showed the kernel computing multiplier x 12 MHz there (freqHz=252000000 for 21). ASSUMPTION: the layout is read from the kernel's code; the real chip's states are chip state UNKNOWN here; 4 states is a guess (the largest real voltage-states table of the tree has 4 entries)\n", bad); }
-    { /* (MODELLED, PLACEHOLDER values): code of the caller of MTRGetPolynom (0x8ce4140.., decoded from the  headless log) reads the 'pmgr' block 0x23d200000: 7 words +0xbc0a8..+0xbc0c0 (calibration data for the polynomial fit, which fails if any unpacked bit-field is 0) and +0xbc088/+0xbc08c/+0xbc090, from which two floats are built: v0 = bits[37:28] of {+0xbc08c,+0xbc088} x 0.125 and v1 = bits[31:24] of +0xbc08c plus bits[1:0] of +0xbc090 above them, x 0.125. They read 0, so v0 == v1 == 0 and the fit divided by zero (inf/NaN in the panic arguments). */
-      static const uint32_t cal[7] = { 0x5a5a5a5au, 0x5a5a5a5au, 0x5a5a5a5au, 0x5a5a5a5au, 0x5a5a5a5au, 0x5a5a5a5au, 0x5a5a5a5au };
-      int bad = 0;
-      for (unsigned k = 0; k < 7; k++) bad += a64m_unknown_set_read(m, 0x23d200000ull, 0xbc0a8 + 4 * k, cal[k]) != 0;
-      bad += a64m_unknown_set_read(m, 0x23d200000ull, 0xbc088, 0x80000000u) != 0;   /* v0 low 4 bits = 8 */
-      bad += a64m_unknown_set_read(m, 0x23d200000ull, 0xbc08c, 0x4800000cu) != 0;   /* v0 high 6 bits = 0x0c -> 0xc8 = 200 -> 25.0; v1 low 8 bits = 0x48 */
-      bad += a64m_unknown_set_read(m, 0x23d200000ull, 0xbc090, 0x3u) != 0;          /* v1 = 0x348 = 840 -> 105.0 */
-      LOG("[boot] MODELLED (EXPERIMENT 0.4.109, PLACEHOLDER values, NOT real fuse data): pmgr block 0x23d200000 +0xbc0a8..+0xbc0c0 read 0x5a5a5a5a (7 words, calibration input of the MTR polynomial fit) and +0xbc088/+0xbc08c/+0xbc090 = 0x80000000 / 0x4800000c / 0x3, which the kernel turns into two floats 25.0 and 105.0 (v1 != v0, so no division by zero). Real values are per-chip fuses, UNKNOWN here%s\n", bad ? " (WARNING: some could not be set)" : ""); }
-    { /* (MODELLED, ASSUMPTION): decoded kernel code 0x8ce4604..0x8ce46dc ( headless dump): to enable, it sets the low nibble of pmgr 0x23b000000+0x98000 to 0xf and then ApplePMGR::waitReg32 waits for (reg & 0x10) == 0, i.e. bit 4 is a busy/pending flag that clears. A fixed read value 0x0f (low nibble 0xf, bit 4 clear) satisfies that. */
-      int bad = a64m_unknown_set_read(m, 0x23b000000ull, 0x98000, 0x0f) != 0; bad += a64m_unknown_set_read(m, 0x23b000000ull, 0x98004, 0x0f) != 0;   /* the same function has a second branch for +0x98004 (the only two branches it has) */
-      LOG("[boot] MODELLED (ASSUMPTION 0.4.112): pmgr 0x23b000000+0x98000 and +0x98004 read 0x0f: the kernel waits for bit 4 (busy) of this register to clear after setting its low nibble to 0xf. Real timing/behaviour UNKNOWN%s\n", bad ? " (WARNING: could not be set)" : ""); }
-    { /* (MODELLED, ASSUMPTION): headless log the kernel wrote 0xC5ACCE55 (CoreSight lock access key) to physical 0x210010fb0, no RAM/device. The DT 'cpuN/reg-private' = {lo, hi} (cpu0 = 0x210010000, ... 6 cores) are the per-core debug blocks. The DT gives NO size: 0x10000 was the first ASSUMPTION,  widened it to 0x40000 (the next write went to base+0x20fb0). Reads 0, writes ignored. */
-      int nc = 0, bad = 0; char pa[400] = "";
-      for (int ci = 0; ci < 16; ci++) { char cn[16], w[64]; snprintf(cn, sizeof cn, "cpu%d", ci);
-          int pl = a64_dt_node_prop_words(dt, dtlen, cn, "reg-private", w, sizeof w); unsigned lo = 0, hi = 0;
-          if (pl != 8 || sscanf(w, "%x %x", &lo, &hi) != 2) continue;
-          uint64_t base = ((uint64_t)hi << 32) | lo; char lb[24]; snprintf(lb, sizeof lb, "%s-private", cn);
-          if (a64m_add_unknown_mmio_named(m, base, 0x40000, lb) == 0) { size_t l = strlen(pa); snprintf(pa + l, sizeof pa - l, " %s=0x%llx", cn, (unsigned long long)base); nc++; } else bad++; }
-      LOG("[boot] MODELLED (ASSUMPTION 0.4.116): %d per-core debug blocks from the DT 'cpuN/reg-private' (%s) as unknown 0x40000-byte blocks (size NOT in the DT; 0.4.116 used 0x10000, the kernel then wrote base+0x20fb0; reads 0, writes ignored). Reason: the kernel wrote the CoreSight lock key 0xC5ACCE55 to 0x210010fb0 (headless log 0.4.115)%s\n", nc, pa, bad ? " (WARNING: some could not be added)" : ""); }
-    { static char pb[1500]; static const uint32_t pw[] = { 0x3b, 0x3a, 0x37, 0x38, 0x39, 0x3c, 0x3d, 0x34 };   
-      for (int k = 0; k < 8; k++) { size_t pp = 0, pl = 0; pb[0] = 0; dt_find_phandle(dt, dtlen, &pp, 0, "-", pw[k], pb, sizeof pb, &pl); LOG("[boot] diagnostic (changes nothing): DT nodes with AAPL,phandle=0x%x: %s\n", pw[k], pl ? pb : "(none found)"); } }
-    { static char db[5000]; static const char *const tg[] = { "iop-ans-nub", "iop-pmp-nub" };   
-      for (int ti = 0; ti < 2; ti++) { size_t dp = 0, dl = 0; db[0] = 0; dt_dump_node(dt, dtlen, &dp, 0, tg[ti], db, sizeof db, &dl); LOG("[boot] diagnostic (changes nothing): DeviceTree node '%s' properties (name(len)=first words): %s\n", tg[ti], db); } }
-    { /* (MODELLED, ASSUMPTION): headless [cpu] state  + decoded code the kernel (_mccEnableCacheMode) spins forever on the memory controller (block 0x200000000): it writes the cache mode to +0x1c00 and polls +0x1c04 + 0x40000*k (k = 0..3) until bits 14:10 and 9:5 equal the mode. */
-      int bad = 0; for (int ch = 0; ch < 4; ch++) bad += a64m_unknown_set_modelink(m, 0x200000000ull, 0x1c00, 0x1c04 + 0x40000ull * (uint64_t)ch) != 0;
-      LOG("[boot] MODELLED (ASSUMPTION 0.4.135): memory controller 0x200000000: after the kernel writes a cache mode v to +0x1c00, +0x1c04 + 0x40000*k (4 channels) read (v<<10)|(v<<5), because _mccEnableCacheMode polls them for exactly that (headless run: a 6-instruction spin loop for 6 billion steps). Real behaviour UNKNOWN%s\n", bad ? " (WARNING: some could not be set)" : ""); }
-    { /* log  shows the watchdog panic again (clock speed 0). Which frequency properties does the IPSW tree really carry, and are they zero placeholders? */
-      static const char *const pn[] = { "timebase-frequency", "clock-frequency", "bus-frequency", "fixed-frequency", "memory-frequency", "peripheral-frequency", "bus-frequency-min", "bus-frequency-max", "cpu-frequency", "usbphy-frequency", "soc-generation" };
-      static const char *const nd[] = { "cpu0", "arm-io", "device-tree" };
-      char ln[1800]; size_t lo = 0; ln[0] = 0;
-      for (unsigned z = 0; z < sizeof nd / sizeof nd[0]; z++) for (unsigned y = 0; y < sizeof pn / sizeof pn[0]; y++) {
-          char w[160]; int pl = a64_dt_node_prop_words(dt, dtlen, nd[z], pn[y], w, sizeof w);
-          if (pl >= 0 && lo < sizeof ln - 200) lo += (size_t)snprintf(ln + lo, sizeof ln - lo, " %s/%s(%d)=%s", nd[z], pn[y], pl, pl ? w : "-");
-      }
-      { int64_t pl2 = -1; char nl[700]; int r2 = a64_dt_node_info(dt, dtlen, "cpu0", "timebase-frequency", &pl2, nl, sizeof nl); if (r2 >= 0 && lo < sizeof ln - 750) lo += (size_t)snprintf(ln + lo, sizeof ln - lo, " cpu0 properties: %s;", nl); else if (lo < sizeof ln - 100) lo += (size_t)snprintf(ln + lo, sizeof ln - lo, " cpu0 node lookup=%d;", r2); }
-      { char w[160]; int pl = a64_dt_node_prop_words(dt, dtlen, "arm-io", "clock-frequencies", w, sizeof w); if (pl >= 0 && lo < sizeof ln - 200) lo += (size_t)snprintf(ln + lo, sizeof ln - lo, " arm-io/clock-frequencies(%d) first words=%s", pl, w); }
-      LOG("[boot] diagnostic (changes nothing): frequency-like DeviceTree properties:%s\n", lo ? ln : " none found"); }
-    { /* log  passed the watchdog; ApplePMGR.cpp:1303 now panics "ECPU0 request ECPU.<n> > <m>" - what do the REAL voltage-states tables of the IPSW tree look like (length, first words)? */
-      char ln2[1500]; size_t l2 = 0; ln2[0] = 0;
-      for (int vi = 0; vi < 16; vi++) { char vn[24], w[120]; snprintf(vn, sizeof vn, "voltage-states%d", vi); int pl = a64_dt_node_prop_words(dt, dtlen, "pmgr", vn, w, sizeof w);
-        if (pl > 8 && l2 < sizeof ln2 - 200) l2 += (size_t)snprintf(ln2 + l2, sizeof ln2 - l2, " %s(%d)=%s;", vn, pl, w); }
-      LOG("[boot] diagnostic (changes nothing): pmgr voltage-states tables of the IPSW tree (length in bytes, first words; the added zero ones are not listed):%s\n", l2 ? ln2 : " none"); }
-    { char w[1400]; int r = a64_dt_node_prop_words(dt, dtlen, "pmgr", "ifane-max", w, sizeof w);   /* , changes nothing */
-      LOG("[boot] diagnostic (changes nothing): pmgr/ifane-max (%d): %s\n", r, r >= 0 ? w : "(absent)"); }
-    { char w[1800]; int r = a64_dt_node_prop_words(dt, dtlen, "pmgr", "energy-counters", w, sizeof w);
-      LOG("[boot] diagnostic (changes nothing): pmgr/energy-counters (%d): %s\n", r, r >= 0 ? w : "(absent)"); }
-    { static char gb[6000]; DtGrep g = { gb, sizeof gb, 0, 0 }; size_t gp = 0; gb[0] = 0; dt_grep_walk(dt, dtlen, &gp, 0, "", &g);
-      LOG("[boot] diagnostic (changes nothing): DeviceTree nodes/properties with 'nvme', 'nand', 'ans-', 'ans3', 'ans2', 'sep-', 'storage' or 'nvram' in the name (0.4.119: first 6 words of each property; the kernel waits for IOMedia Apple_HFS, which storage does the DT describe?) (%d): %s\n", g.hits, gb); }
+    model_soc_registers(m, dt, dtlen);
     { size_t np2 = 0; int nn = dt_names_walk(dt, dtlen, &np2, 0, dt_names_to_machine, m);   
       if (nn >= 0) LOG("[boot] diagnostic (changes nothing): %d DeviceTree property names registered; at the stop the emulator lists lowercase dashed strings the kernel passed to calls that are NOT among them (heuristic list of missing DeviceTree properties)\n", nn);
       else LOG("[boot] diagnostic: DeviceTree property-name walk failed (tree malformed), the missing-name list stays off\n"); }
