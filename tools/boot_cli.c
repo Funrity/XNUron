@@ -139,7 +139,7 @@ int main(int argc, char **argv) {
           while (pk && *pk) { char sp[64]; size_t n = 0; while (*pk && *pk != ',' && n < 63) sp[n++] = *pk++; sp[n] = 0; if (*pk == ',') pk++;
             const char *q = sp; int der = 0; while (*q == '*') { der++; q++; } int full = *q == 'V'; if (full) q++; char *e; uint64_t va = strtoull(q, &e, 16); if (!full) va |= 0xfffffff000000000ull;   /* "V<hex>" = full virtual address */ unsigned cnt = *e == ':' ? (unsigned)strtoul(e + 1, NULL, 0) : 8; int ok = 1;
             for (int d = 0; d < der && ok; d++) { uint64_t pa8; uint8_t *q8; uint64_t v = 0; if (a64_virt_to_phys(c7, va, &pa8) || !(q8 = a64m_ram_at(m, pa8, 8))) { ok = 0; break; } memcpy(&v, q8, 8); va = v; }
-            fprintf(stderr, "[peek] %s @%llx:", sp, (unsigned long long)va); if (!ok) { fprintf(stderr, " unreadable\n"); continue; }
+            { uint64_t pp = 0; int pr = a64_virt_to_phys(c7, va, &pp); fprintf(stderr, "[peek] %s @%llx (pa %llx%s):", sp, (unsigned long long)va, (unsigned long long)pp, pr ? " unmapped" : ""); } if (!ok) { fprintf(stderr, " unreadable\n"); continue; }
             for (unsigned z = 0; z < cnt; z++) { uint64_t pa8; uint8_t *q8; uint64_t v = 0; if (a64_virt_to_phys(c7, va + 8ull * z, &pa8) || !(q8 = a64m_ram_at(m, pa8, 8))) { fprintf(stderr, " %u=?", z); continue; } memcpy(&v, q8, 8); fprintf(stderr, " %u=%llx", z, (unsigned long long)v); }
             fprintf(stderr, "\n"); } }
       { /* which unknown SoC blocks the kernel touched (name reads/writes), to see whether the SEP mailbox block 'sep' (0x242400000) was ever accessed */

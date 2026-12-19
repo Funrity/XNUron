@@ -496,7 +496,7 @@ static void dump_strrefs(A64Machine *m) {
 void a64m_set_dt_phys(A64Machine *m, uint64_t pa) { (void)m; g_dt_phys = pa; }
 static A64SocNode g_soc[300]; static int g_soc_n;
 void a64m_set_soc_nodes(A64Machine *m, const A64SocNode *nodes, int n) { (void)m; if (n > 300) n = 300; if (n < 0) n = 0; memcpy(g_soc, nodes, (size_t)n * sizeof *nodes); g_soc_n = n; }
-void a64m_set_boot_arg(A64Machine *m, uint64_t v) { m->cpu.x[0] = v; m->cpu.watch_lo = v; m->cpu.watch_hi = v + 0x400; }
+void a64m_set_boot_arg(A64Machine *m, uint64_t v) { m->cpu.x[0] = v; m->cpu.watch_lo = v; m->cpu.watch_hi = v + 0x400; { const char *wp = getenv("XN_WATCHPA"); if (wp) { m->cpu.watch_lo = strtoull(wp, NULL, 16); m->cpu.watch_hi = m->cpu.watch_lo + 16; } } }   /* XN_WATCHPA=<phys hex>: watch 16 bytes instead (writes only, see watch_rec) */
 uint8_t *a64m_ram_at(A64Machine *m, uint64_t a, uint64_t len) {
     if (a < m->ram_base) return NULL;
     uint64_t o = a - m->ram_base;
@@ -736,7 +736,7 @@ static void dump_watch(A64Machine *m) {
         uint8_t *p = a64m_ram_at(m, c->swb[i].lo, 8); uint64_t cur = 0; if (p) memcpy(&cur, p, 8);
         a64m_log(m, " | now %llx\n", (unsigned long long)cur);
     }
-    if (!c->watch_n || !getenv("A64_DUMP_BOOTARGS_WATCH")) return;   /* boot_args accesses are known; omitted to keep the log short */
+    if (!c->watch_n || !(getenv("A64_DUMP_BOOTARGS_WATCH") || getenv("XN_WATCHPA"))) return;   /* boot_args accesses are known; omitted to keep the log short */
     a64m_log(m, "[stop] guest accesses to boot_args (first %u; offset size R/W value pc):\n", c->watch_n);
     for (unsigned k = 0; k < c->watch_n; k++)
         a64m_log(m, "[stop]  +0x%llx %u %s 0x%llx pc=0x%llx\n", (unsigned long long)(c->watch[k].addr - c->watch_lo), c->watch[k].sz, c->watch[k].wr ? "W" : "R", (unsigned long long)c->watch[k].val, (unsigned long long)c->watch[k].pc);
