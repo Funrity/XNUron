@@ -335,7 +335,7 @@ static void watch_rec(A64 *c, uint64_t a, int sz, uint64_t v, int wr) {
     bh_rec(c, a, sz, v, wr);
     if (!c->watch_hi || a + (1u << sz) <= c->watch_lo || a >= c->watch_hi || c->watch_n >= 24 || (!wr && getenv("XN_WATCHPA"))) return;
     unsigned k = c->watch_n++;
-    c->watch[k].pc = c->pc_hist[(c->pc_hist_i + A64_PC_HIST - 1) % A64_PC_HIST]; c->watch[k].addr = a; c->watch[k].val = v; c->watch[k].wr = (uint8_t)wr; c->watch[k].sz = (uint8_t)(1u << sz); c->watch_x[k][0] = c->x[20]; c->watch_x[k][1] = c->x[8]; c->watch_x[k][2] = c->x[30];
+    c->watch[k].pc = c->pc_hist[(c->pc_hist_i + A64_PC_HIST - 1) % A64_PC_HIST]; c->watch[k].addr = a; c->watch[k].val = v; c->watch[k].wr = (uint8_t)wr; c->watch[k].sz = (uint8_t)(1u << sz); c->watch_x[k][0] = c->x[20]; c->watch_x[k][1] = c->x[8]; c->watch_x[k][2] = c->x[30]; c->watch_x[k][3] = c->x[19]; c->watch_x[k][4] = c->x[22]; c->watch_x[k][5] = c->x[24]; c->watch_x[k][6] = c->x[25]; c->watch_x[k][7] = c->x[26];
 }
 static void swb_rec(A64 *c, uint64_t a, int sz, uint64_t v) {
     for (int i = 0; i < 2; i++) {
