@@ -1453,14 +1453,15 @@ static void gpt_prepare(A64 *c) {
     if (memcmp(e, z, 16) == 0 || memcmp(e + 128, z, 16) == 0 || memcmp(e + 256, z, 16) != 0 || 0) { /* need two used entries, then the rest as it is */ }
     if (memcmp(e, z, 16) == 0 || memcmp(e + 128, z, 16) == 0) { free(e); return; }
     memcpy(e, e + 128, 128); memset(e + 128, 0, 128);
-    if (c->dsk_dpoff && ne >= 2) {   /* MODELLED blank Data volume (HFS+, mkfs.hfsplus image) as slot 2 = disk0s2 (mounted at /private/var by fstab); lives in the RAM block store */
+    const char *dx = getenv("XN_DATAX"); int dxm = dx ? atoi(dx) : 0;   /* diagnostic variants */
+    if (c->dsk_dpoff && ne >= 2 && dxm != 1) {   /* MODELLED blank Data volume (HFS+, mkfs.hfsplus image) as slot 2 = disk0s2 (mounted at /private/var by fstab); lives in the RAM block store */
         static const uint8_t tg[16] = { 0x00, 0x53, 0x46, 0x48, 0x00, 0x00, 0xAA, 0x11, 0xAA, 0x11, 0x00, 0x30, 0x65, 0x43, 0xEC, 0xAC };
         uint64_t fl = c->dsk_dpoff / 512, ll = fl + HFS_BLANK_BYTES / 512 - 1; uint8_t *d = e + 128; memcpy(d, tg, 16);
         if (getenv("XN_DATATYPE")) { static const uint8_t bd[16] = { 0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44, 0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7 }; memcpy(d, bd, 16); }   /* diagnostic: generic data type GUID */
         for (int k = 0; k < 16; k++) d[16 + k] = (uint8_t)(0xA5 ^ (k * 37));
         for (int k = 0; k < 8; k++) { d[32 + k] = (uint8_t)(fl >> (8 * k)); d[40 + k] = (uint8_t)(ll >> (8 * k)); }
         static const char nm[] = "Data"; for (int k = 0; nm[k]; k++) d[56 + 2 * k] = (uint8_t)nm[k];
-        for (int k = 0; k < 8; k++) h[48 + k] = (uint8_t)(ll >> (8 * k));
+        if (dxm != 3) for (int k = 0; k < 8; k++) h[48 + k] = (uint8_t)(ll >> (8 * k));
         for (unsigned p = 0; p < HFS_BLANK_NPAGES; p++) ds_rw_raw(c, c->dsk_dpoff + hfs_blank_off[p], (uint8_t *)hfs_blank_dat[p], 4096, 1);
         fprintf(stderr, "[gpt] MODELLED: blank HFS+ Data volume presented as disk0s2 (offset %llu, %u MiB)\n", (unsigned long long)c->dsk_dpoff, HFS_BLANK_BYTES >> 20);
     }
