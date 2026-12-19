@@ -431,16 +431,6 @@ A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
     a64m_destroy(log_only); m = sys;
     install_kernel_hooks(m);
     uint64_t kphys = A64M_IOS_RAM_BASE + kbase_off;
-    /* MODELLED (0.4.805): vfs_init_io_attributes stores mp->mnt_devbsdunit = ctz(DKIOCGETTHROTTLEMASK answer) (str w8,[x19,#2440] at 0xfffffff007beb654). The modelled storage stack answers
-       mask 0, so ctz is 64 and the throttle code indexes _throttle_io_info[64], one element past the static array: its timestamps overwrite the specfs hash table right behind it
-       (a lookup of the clobbered bucket, e.g. dev 0x1000002, then walks a bogus chain -> "Kernel data abort", far 0xda). The store is changed to store 0 (unit 0). Off with XN_NOTHROTTLEFIX. */
-    fprintf(stderr, "[boot] throttle fix check: lowest_vm %llx kphys %llx\n", (unsigned long long)mo.lowest_vm, (unsigned long long)kphys);
-    if (!getenv("XN_NOTHROTTLEFIX") && mo.lowest_vm >= 0xffff000000000000ull) {
-        const uint64_t tva = 0xfffffff007beb654ull; uint8_t *tp = a64m_ram_at(m, kphys + (tva - mo.lowest_vm), 4); uint32_t w = 0;
-        if (tp) memcpy(&w, tp, 4);
-        if (tp && w == 0xb9098a68u) { const uint32_t nw = 0xb9098a7fu; memcpy(tp, &nw, 4); fprintf(stderr, "[boot] MODELLED (0.4.805): kernel word at 0x%llx 'str w8,[x19,#2440]' (mnt_devbsdunit = ctz(throttle mask 0) = 64, out of bounds) patched to 'str wzr,[x19,#2440]'\n", (unsigned long long)tva); }
-        else fprintf(stderr, "[boot] throttle fix NOT applied: word at 0x%llx is %08x (expected b9098a68)\n", (unsigned long long)tva, w);
-    }
     for (int i = 0; i < mo.nseg; i++) {
         const A64Seg *s = &mo.seg[i];
         if (!s->vmsize || !strcmp(s->name, "__PAGEZERO")) continue;
@@ -679,6 +669,15 @@ A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
     LOG("[boot] boot_args.CommandLine (offset 108) = \"%s\"\n", (const char *)b + 108);
     a64m_mark_attempt(m, mo.lowest_vm, kphys);
     a64m_set_store_watch2(m, 0, kphys + (0xfffffff00912e490ull + 8 - mo.lowest_vm), 8);   /* md device 0 table entry (size, flags): who sets mdInited and who clears it */
+    /* MODELLED (0.4.805): vfs_init_io_attributes stores mp->mnt_devbsdunit = ctz(DKIOCGETTHROTTLEMASK answer) (str w8,[x19,#2440] at 0xfffffff007beb654). The modelled storage stack answers
+       mask 0, so ctz is 64 and the throttle code indexes _throttle_io_info[64], one element past the static array: its timestamps overwrite the specfs hash table right behind it
+       (a lookup of the clobbered bucket, e.g. dev 0x1000002, then walks a bogus chain -> "Kernel data abort", far 0xda). The store is changed to store 0 (unit 0). Off with XN_NOTHROTTLEFIX. */
+    if (!getenv("XN_NOTHROTTLEFIX") && mo.lowest_vm >= 0xffff000000000000ull) {
+        const uint64_t tva = 0xfffffff007beb654ull; uint8_t *tp = a64m_ram_at(m, kphys + (tva - mo.lowest_vm), 4); uint32_t w = 0;
+        if (tp) memcpy(&w, tp, 4);
+        if (tp && w == 0xb9098a68u) { const uint32_t nw = 0xb9098a7fu; memcpy(tp, &nw, 4); fprintf(stderr, "[boot] MODELLED (0.4.805): kernel word at 0x%llx 'str w8,[x19,#2440]' (mnt_devbsdunit = ctz(throttle mask 0) = 64, out of bounds) patched to 'str wzr,[x19,#2440]'\n", (unsigned long long)tva); }
+        else fprintf(stderr, "[boot] throttle fix NOT applied: word at 0x%llx is %08x (expected b9098a68)\n", (unsigned long long)tva, w);
+    }
     a64m_set_pc(m, entry_p); a64m_set_boot_arg(m, ba);
     if (dt_virt) { a64m_set_dt_phys(m, dtp); /* code/caller/refs/data windows dropped (the log is cut at 20000 characters; they are known now) */   /* first_avail reaches avail_end BEFORE pmap_startup (0x7b53ed0): the loop that consumes every page stores from pc 0x7b53e50 inside this function */   /* 0.3.41 panic: "Invalid waitq" - the function that panicked (return address 0x7ab26ec) */
         /* caller/refs/data windows dropped (the log is cut at 20000 characters) */
