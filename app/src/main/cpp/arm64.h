@@ -140,7 +140,7 @@ typedef struct {
     uint64_t sw_lo, sw_hi; unsigned sw_n; struct { uint64_t pc, addr, val; uint8_t sz; } sw[16]; uint64_t sw_x[4][31];   /* first stores to a physical range (kernel global) */
     uint64_t aw_val; unsigned aw_n; struct { uint64_t steps, pc, tgt, x1, x2; char kind; } aw[48];   /* calls with x0/x1 == value, returns with x0 == value */
     uint64_t bh_lo, bh_hi; unsigned bh_n; struct { uint64_t steps, pc, lr, lr2, off, val; uint8_t sz, wr; } bh[64];   /* history of accesses to a physical block */
-    uint64_t watch_lo, watch_hi; unsigned watch_n; struct { uint64_t pc, addr, val; uint8_t wr, sz; } watch[24];   /* accesses to a physical range (boot_args) */
+    uint64_t watch_lo, watch_hi; unsigned watch_n; struct { uint64_t pc, addr, val; uint8_t wr, sz; } watch[24]; uint64_t watch_x[24][3];   /* accesses to a physical range (boot_args) */
     /* strings passed (x1/x2) to calls that look like DeviceTree property names but are not in the DeviceTree */
     int nolit;     /* default 1: host pointers in native blocks use mov/movk; XN_LIT=1 loads them from a literal pool (measured 6% slower) */
     int nohist;    /* default 1: native blocks do not count entries nor record their pc in pc_hist; XN_PCHIST=1 sets 0 (debugging) */

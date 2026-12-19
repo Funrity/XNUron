@@ -142,7 +142,7 @@ int main(int argc, char **argv) {
             { uint64_t pp = 0; int pr = a64_virt_to_phys(c7, va, &pp); fprintf(stderr, "[peek] %s @%llx (pa %llx%s):", sp, (unsigned long long)va, (unsigned long long)pp, pr ? " unmapped" : ""); } if (!ok) { fprintf(stderr, " unreadable\n"); continue; }
             for (unsigned z = 0; z < cnt; z++) { uint64_t pa8; uint8_t *q8; uint64_t v = 0; if (a64_virt_to_phys(c7, va + 8ull * z, &pa8) || !(q8 = a64m_ram_at(m, pa8, 8))) { fprintf(stderr, " %u=?", z); continue; } memcpy(&v, q8, 8); fprintf(stderr, " %u=%llx", z, (unsigned long long)v); }
             fprintf(stderr, "\n"); } }
-      if (getenv("XN_WATCHPA")) for (unsigned k = 0; k < c->watch_n; k++) fprintf(stderr, "[watchpa] #%u +%llx sz%u %s val=%llx pc=%llx\n", k, (unsigned long long)(c->watch[k].addr - c->watch_lo), c->watch[k].sz, c->watch[k].wr ? "W" : "R", (unsigned long long)c->watch[k].val, (unsigned long long)(c->watch[k].pc & 0xfffffffffull));
+      if (getenv("XN_WATCHPA")) for (unsigned k = 0; k < c->watch_n; k++) fprintf(stderr, "[watchpa] #%u +%llx sz%u %s val=%llx pc=%llx x20=%llx x8=%llx lr=%llx\n", k, (unsigned long long)(c->watch[k].addr - c->watch_lo), c->watch[k].sz, c->watch[k].wr ? "W" : "R", (unsigned long long)c->watch[k].val, (unsigned long long)(c->watch[k].pc & 0xfffffffffull), (unsigned long long)c->watch_x[k][0], (unsigned long long)c->watch_x[k][1], (unsigned long long)c->watch_x[k][2]);
       { /* which unknown SoC blocks the kernel touched (name reads/writes), to see whether the SEP mailbox block 'sep' (0x242400000) was ever accessed */
         static char us[6000]; int un = a64m_unknown_summary(m, us, sizeof us); fprintf(stderr, "[unk] %d touched blocks:%s\n", un, us);
       }
