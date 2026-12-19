@@ -1439,6 +1439,7 @@ static void ds_rw_raw(A64 *c, uint64_t off, uint8_t *buf, uint64_t len, int wr) 
    and launchd's "fsck-safe" boot task checks /dev/rdisk0s1 (here: the FAT/EFI partition -> "Boot task failed: fsck-safe"). The GPT the kernel's partition scheme reads is presented with entry 1
    removed (APFS moves up to slot 1, the entry table CRC and the header CRC are recomputed); nothing else on the disk changes. Off with XN_NOGPTSWAP=1 (then boot-args use rd=disk0s2s1). */
 static uint32_t gpt_crc32(const uint8_t *p, size_t n) { uint32_t c = 0xFFFFFFFFu; for (size_t i = 0; i < n; i++) { c ^= p[i]; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); } return ~c; }
+#include "hfs_blank.h"
 static uint8_t *g_gpt_hdr, *g_gpt_ent; static uint64_t g_gpt_entoff, g_gpt_entlen; static int g_gpt_st;   /* st 0 untried, 1 ready, 2 not applicable */
 static void gpt_prepare(A64 *c) {
     uint8_t h[512]; g_gpt_st = 2; ds_rw_raw(c, 512, h, 512, 0);
@@ -1452,6 +1453,16 @@ static void gpt_prepare(A64 *c) {
     if (memcmp(e, z, 16) == 0 || memcmp(e + 128, z, 16) == 0 || memcmp(e + 256, z, 16) != 0 || 0) { /* need two used entries, then the rest as it is */ }
     if (memcmp(e, z, 16) == 0 || memcmp(e + 128, z, 16) == 0) { free(e); return; }
     memcpy(e, e + 128, 128); memset(e + 128, 0, 128);
+    if (c->dsk_dpoff && ne >= 2) {   /* MODELLED blank Data volume (HFS+, mkfs.hfsplus image) as slot 2 = disk0s2 (mounted at /private/var by fstab); lives in the RAM block store */
+        static const uint8_t tg[16] = { 0x00, 0x53, 0x46, 0x48, 0x00, 0x00, 0xAA, 0x11, 0xAA, 0x11, 0x00, 0x30, 0x65, 0x43, 0xEC, 0xAC };
+        uint64_t fl = c->dsk_dpoff / 512, ll = fl + HFS_BLANK_BYTES / 512 - 1; uint8_t *d = e + 128; memcpy(d, tg, 16);
+        for (int k = 0; k < 16; k++) d[16 + k] = (uint8_t)(0xA5 ^ (k * 37));
+        for (int k = 0; k < 8; k++) { d[32 + k] = (uint8_t)(fl >> (8 * k)); d[40 + k] = (uint8_t)(ll >> (8 * k)); }
+        static const char nm[] = "Data"; for (int k = 0; nm[k]; k++) d[56 + 2 * k] = (uint8_t)nm[k];
+        for (int k = 0; k < 8; k++) h[48 + k] = (uint8_t)(ll >> (8 * k));
+        for (unsigned p = 0; p < HFS_BLANK_NPAGES; p++) ds_rw_raw(c, c->dsk_dpoff + hfs_blank_off[p], (uint8_t *)hfs_blank_dat[p], 4096, 1);
+        fprintf(stderr, "[gpt] MODELLED: blank HFS+ Data volume presented as disk0s2 (offset %llu, %u MiB)\n", (unsigned long long)c->dsk_dpoff, HFS_BLANK_BYTES >> 20);
+    }
     uint32_t ec = gpt_crc32(e, (size_t)ne * es); h[88] = ec; h[89] = ec >> 8; h[90] = ec >> 16; h[91] = ec >> 24;
     h[16] = h[17] = h[18] = h[19] = 0; uint32_t hc = gpt_crc32(h, hs); h[16] = hc; h[17] = hc >> 8; h[18] = hc >> 16; h[19] = hc >> 24;
     g_gpt_hdr = malloc(512); if (!g_gpt_hdr) { free(e); return; } memcpy(g_gpt_hdr, h, 512);

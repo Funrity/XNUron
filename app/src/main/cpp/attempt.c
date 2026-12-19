@@ -10,7 +10,7 @@
 #include <strings.h>
 #include "attempt_util.h"
 #include "dmg.c"   /*  rootfs DMG reader (unity build: no build-file changes) */
-static Dmg g_dmg; static int g_dmg_ok; static char g_osname[160]; static uint64_t g_dsk_bytes, g_dsk_poff, g_dsk_plen;
+static Dmg g_dmg; static int g_dmg_ok; static char g_osname[160]; static uint64_t g_dsk_dpoff, g_dsk_bytes, g_dsk_poff, g_dsk_plen;
 
 #define MAX_COMPRESSED   (160ull << 20)
 #define MAX_KERNEL       (400ull << 20)
@@ -321,7 +321,7 @@ A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
             if (!g_osname[0] || zip_find(rd, ud, total, pick_exact, 0, &oe, why, sizeof why) < 0) LOG("[boot] ROOTFS: OS image '%s' not found in the archive (%s)\n", g_osname, why);
             else { uint8_t lh[30]; if (rd(ud, oe.lho, lh, 30) || r32(lh) != 0x04034b50u || oe.method != 0) LOG("[boot] ROOTFS: '%s' is not a stored zip member\n", g_osname);
                 else if (dmg_open(&g_dmg, rd, ud, oe.lho + 30 + r16(lh + 26) + r16(lh + 28), oe.usz, why, sizeof why)) LOG("[boot] ROOTFS: '%s' is not a usable DMG: %s\n", g_osname, why);
-                else { g_dmg_ok = 1; g_dsk_bytes = g_dmg.nsec * 512; uint8_t hd[512], pe[512];
+                else { g_dmg_ok = 1; g_dsk_bytes = g_dmg.nsec * 512; g_dsk_dpoff = 0; if (!getenv("XN_NODATAPART") && !getenv("XN_NOGPTSWAP")) { g_dsk_dpoff = (g_dsk_bytes + 0xFFFFFull) & ~0xFFFFFull; g_dsk_bytes = g_dsk_dpoff + (32ull << 20);  /* = HFS_BLANK_BYTES in hfs_blank.h */ } uint8_t hd[512], pe[512];
                     if (!dmg_read(&g_dmg, 1024, pe, 512)) for (int q = 0; q < 4; q++) { const uint8_t *e = pe + q * 128; uint64_t a, bl; memcpy(&a, e + 32, 8); memcpy(&bl, e + 40, 8); if (a && e[0] == 0xef && e[1] == 0x57 && e[2] == 0x34 && e[3] == 0x7c) { g_dsk_poff = a * 512; g_dsk_plen = (bl - a + 1) * 512; } }
                     (void)hd; LOG("[boot] ROOTFS: '%s' %llu sectors, %zu chunks, APFS partition at byte 0x%llx length 0x%llx\n", g_osname, (unsigned long long)g_dmg.nsec, g_dmg.nr, (unsigned long long)g_dsk_poff, (unsigned long long)g_dsk_plen); } } }
         else if (!rname[0]) LOG("[boot] RAM disk: BuildManifest.plist or its RestoreRamDisk entry not found, no root device is provided\n");
@@ -488,7 +488,7 @@ A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
       static const char k1[] = "\0AppleNANDStatus", k2[] = "\0Ready", k3[] = "\0BSD Name"; uint64_t va1 = 0, va2 = 0, va3 = 0;
       for (size_t o = 0; o + 20 < klen && !(va1 && va2 && va3); o++) { int w1 = !va1 && !memcmp(kern + o, k1, sizeof k1), w2 = !va2 && !memcmp(kern + o, k2, sizeof k2), w3 = !va3 && !memcmp(kern + o, k3, sizeof k3); if (!w1 && !w2 && !w3) continue;
         for (int q = 0; q < mo.nseg; q++) { const A64Seg *g = &mo.seg[q]; if (mo.slice_off + g->fileoff <= o + 1 && o + 1 < mo.slice_off + g->fileoff + g->filesize) { uint64_t va = g->vmaddr + (o + 1 - mo.slice_off - g->fileoff); if (w1) va1 = va; else if (w2) va2 = va; else va3 = va; break; } } }
-      if (va1 && va2) { A64 *cc = a64m_cpu(m); cc->nh_media = 1; if (g_dmg_ok) { cc->dsk = &g_dmg; cc->dsk_read = (int (*)(void *, uint64_t, void *, size_t))dmg_read; cc->dsk_bytes = g_dsk_bytes; cc->dsk_poff = g_dsk_poff; cc->dsk_plen = g_dsk_plen; } cc->io_on = 1; cc->nv_on = 1; cc->ub_on = getenv("XN_NOUSB") == NULL; { static const uint64_t er[6] = { 0xfffffff00813f1c4ull, 0xfffffff00813f3c4ull, 0xfffffff00813f2b0ull, 0xfffffff00813f504ull, 0xfffffff00813ef0cull, 0xfffffff00813f05cull }; for (int k = 0; k < 6; k++) cc->er_pc[cc->er_n++] = er[k]; } cc->wq_on = 1; cc->ret0_pc = 0xfffffff008836b20ull; cc->nh_pfail = 1; cc->nh_pc = 0xfffffff008cbf7d8ull; cc->nh_key = va1; cc->nh_val = va2; cc->nh_key2 = va3;
+      if (va1 && va2) { A64 *cc = a64m_cpu(m); cc->nh_media = 1; if (g_dmg_ok) { cc->dsk = &g_dmg; cc->dsk_read = (int (*)(void *, uint64_t, void *, size_t))dmg_read; cc->dsk_bytes = g_dsk_bytes; cc->dsk_dpoff = g_dsk_dpoff; cc->dsk_poff = g_dsk_poff; cc->dsk_plen = g_dsk_plen; } cc->io_on = 1; cc->nv_on = 1; cc->ub_on = getenv("XN_NOUSB") == NULL; { static const uint64_t er[6] = { 0xfffffff00813f1c4ull, 0xfffffff00813f3c4ull, 0xfffffff00813f2b0ull, 0xfffffff00813f504ull, 0xfffffff00813ef0cull, 0xfffffff00813f05cull }; for (int k = 0; k < 6; k++) cc->er_pc[cc->er_n++] = er[k]; } cc->wq_on = 1; cc->ret0_pc = 0xfffffff008836b20ull; cc->nh_pfail = 1; cc->nh_pc = 0xfffffff008cbf7d8ull; cc->nh_key = va1; cc->nh_val = va2; cc->nh_key2 = va3;
         LOG("[boot] MODELLED (ASSUMPTION, NOT real): at the entry of AppleANS2NVMeController::probe (0xfffffff008cbf7d8) the emulator calls IORegistryEntry::setProperty(provider, \"AppleNANDStatus\" (string at 0x%llx), \"Ready\" (0x%llx)) once, directly (function taken from the provider's vtable slot +200, no PAC signing), so that restored finds an OSString status. The real driver sets it only after bringing up the ANS coprocessor, which is NOT emulated; there is no NAND behind it.\n", (unsigned long long)va1, (unsigned long long)va2); }
       else LOG("[boot] MODELLED AppleNANDStatus stand-in NOT installed: key/value strings not found in the kernelcache\n"); }
     free(kern);
