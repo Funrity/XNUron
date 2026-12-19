@@ -321,7 +321,7 @@ A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
             if (!g_osname[0] || zip_find(rd, ud, total, pick_exact, 0, &oe, why, sizeof why) < 0) LOG("[boot] ROOTFS: OS image '%s' not found in the archive (%s)\n", g_osname, why);
             else { uint8_t lh[30]; if (rd(ud, oe.lho, lh, 30) || r32(lh) != 0x04034b50u || oe.method != 0) LOG("[boot] ROOTFS: '%s' is not a stored zip member\n", g_osname);
                 else if (dmg_open(&g_dmg, rd, ud, oe.lho + 30 + r16(lh + 26) + r16(lh + 28), oe.usz, why, sizeof why)) LOG("[boot] ROOTFS: '%s' is not a usable DMG: %s\n", g_osname, why);
-                else { g_dmg_ok = 1; g_dsk_bytes = g_dmg.nsec * 512; g_dsk_dpoff = 0; if (getenv("XN_DATAPART") && !getenv("XN_NOGPTSWAP")) {   /* OFF by default: with the Data partition the kernel hits the throttle-info out-of-bounds bug (see CHANGELOG) */ g_dsk_dpoff = (g_dsk_bytes + 0xFFFFFull) & ~0xFFFFFull; g_dsk_bytes = g_dsk_dpoff + (32ull << 20);  /* = HFS_BLANK_BYTES in hfs_blank.h */ } uint8_t hd[512], pe[512];
+                else { g_dmg_ok = 1; g_dsk_bytes = g_dmg.nsec * 512; g_dsk_dpoff = 0; if (!getenv("XN_NODATAPART") && !getenv("XN_NOGPTSWAP")) {   /* MODELLED blank Data volume as disk0s2; off with XN_NODATAPART=1 */ g_dsk_dpoff = (g_dsk_bytes + 0xFFFFFull) & ~0xFFFFFull; g_dsk_bytes = g_dsk_dpoff + (32ull << 20);  /* = HFS_BLANK_BYTES in hfs_blank.h */ } uint8_t hd[512], pe[512];
                     if (!dmg_read(&g_dmg, 1024, pe, 512)) for (int q = 0; q < 4; q++) { const uint8_t *e = pe + q * 128; uint64_t a, bl; memcpy(&a, e + 32, 8); memcpy(&bl, e + 40, 8); if (a && e[0] == 0xef && e[1] == 0x57 && e[2] == 0x34 && e[3] == 0x7c) { g_dsk_poff = a * 512; g_dsk_plen = (bl - a + 1) * 512; } }
                     (void)hd; LOG("[boot] ROOTFS: '%s' %llu sectors, %zu chunks, APFS partition at byte 0x%llx length 0x%llx\n", g_osname, (unsigned long long)g_dmg.nsec, g_dmg.nr, (unsigned long long)g_dsk_poff, (unsigned long long)g_dsk_plen); } } }
         else if (!rname[0]) LOG("[boot] RAM disk: BuildManifest.plist or its RestoreRamDisk entry not found, no root device is provided\n");
@@ -675,8 +675,8 @@ A64Machine *a64_attempt_ipsw(A64ReadAt rd, void *ud, uint64_t total) {
     if (!getenv("XN_NOTHROTTLEFIX") && mo.lowest_vm >= 0xffff000000000000ull) {
         const uint64_t tva = 0xfffffff007beb654ull; uint8_t *tp = a64m_ram_at(m, kphys + (tva - mo.lowest_vm), 4); uint32_t w = 0;
         if (tp) memcpy(&w, tp, 4);
-        if (tp && w == 0xb9098a68u) { const uint32_t nw = 0xb9098a7fu; memcpy(tp, &nw, 4); fprintf(stderr, "[boot] MODELLED (0.4.805): kernel word at 0x%llx 'str w8,[x19,#2440]' (mnt_devbsdunit = ctz(throttle mask 0) = 64, out of bounds) patched to 'str wzr,[x19,#2440]'\n", (unsigned long long)tva); }
-        else fprintf(stderr, "[boot] throttle fix NOT applied: word at 0x%llx is %08x (expected b9098a68)\n", (unsigned long long)tva, w);
+        if (tp && w == 0xb9098a68u) { const uint32_t nw = 0xb9098a7fu; memcpy(tp, &nw, 4); LOG("[boot] MODELLED (0.4.805): kernel word at 0x%llx 'str w8,[x19,#2440]' (mnt_devbsdunit = ctz(throttle mask 0) = 64, out of bounds) patched to 'str wzr,[x19,#2440]'\n", (unsigned long long)tva); }
+        else LOG("[boot] throttle fix NOT applied: word at 0x%llx is %08x (expected b9098a68)\n", (unsigned long long)tva, w);
     }
     a64m_set_pc(m, entry_p); a64m_set_boot_arg(m, ba);
     if (dt_virt) { a64m_set_dt_phys(m, dtp); /* code/caller/refs/data windows dropped (the log is cut at 20000 characters; they are known now) */   /* first_avail reaches avail_end BEFORE pmap_startup (0x7b53ed0): the loop that consumes every page stores from pc 0x7b53e50 inside this function */   /* 0.3.41 panic: "Invalid waitq" - the function that panicked (return address 0x7ab26ec) */
