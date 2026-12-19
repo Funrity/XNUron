@@ -1,5 +1,10 @@
 # История версий и разбор остановок
 
+## Data partition experiment (branch data-part, OFF by default: XN_DATAPART=1)
+- Root cause of the launchd stop: the IPSW rootfs has no Data partition, `fstab` fails (mount_hfs /dev/rdisk0s2) and launchd shuts down. A MODELLED blank 32 MiB HFS+ volume (mkfs.hfsplus image, `hfs_blank.h`, fsck.hfsplus clean) is presented as GPT slot 2 (`disk0s2`) in the RAM block store.
+- With it the kernel panics earlier (2.28G steps, "Kernel data abort" in checkalias/spec lookup, fault address 0xda). Analysis: the specfs hash table `speclisth` (0xfffffff00913a558, 64 buckets) is overwritten by the I/O throttle code: `_throttle_io_info` is a static array of 64 elements of 400 bytes starting at 0xfffffff009134138, so its end is 0xfffffff00913a538, but the kernel uses element 64 (one past the end) and writes timestamps at +0x30/+0x70/+0xb0... into the hash buckets (2,3,10,11,18,...). The bucket of dev 0x1000002 (root disk0s1s1 without Data; disk0s2 with it) is clobbered, a lookup of it walks the bogus head 0x62.
+- Probable origin: the device's throttle index (devbsdunit) is 64, e.g. ctz(0) of a zero DKIOCGETTHROTTLEMASK answer from the modelled storage stack. Not verified yet. Tools added: XN_PEEK with `V<hex>` full addresses and the physical address, `XN_WATCHPA=<pa>` write watch (boot_cli prints `[watchpa]`), workflow modes `peek:` / `peekn:`, 4000-byte panic text.
+
 ## 0.4.801
 - io HLE: the tail read of fsck_hfs at 0x125b08000 (0x7000 bytes, inside the container) failed because its descriptor is an IOSubMemoryDescriptor (parent at +96, start at +104) of the uio-backed one; a sub-descriptor at offset 0 is now resolved to its parent's ranges (length stays the sub's).
 
