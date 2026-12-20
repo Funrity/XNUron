@@ -838,12 +838,22 @@ void a64m_msgbuf_sync(A64Machine *m) {
     else { mb_emit(m, b + m->mb.last, m->mb.size - m->mb.last); mb_emit(m, b, x); }
     m->mb.last = x;
 }
+/* The last ~1800 bytes of the kernel message buffer go into the report itself (the text used to be only in the Kernel tab, so an exported log had no panic message). */
+static void msgbuf_tail(A64Machine *m) {
+    if (!m->mb.found) return;
+    const uint32_t *h = (const uint32_t *)a64m_ram_at(m, m->mb.hdr_pa, 8 * 3); const uint8_t *b = a64m_ram_at(m, m->mb.buf_pa, m->mb.size);
+    if (!h || !b || h[0] != 0x063061u || h[2] >= m->mb.size) return;
+    uint32_t x = h[2], n = x < 1800 ? x : 1800; char t[1801]; uint32_t k = 0;
+    for (uint32_t i = x - n; i < x; i++) { uint8_t ch = b[i]; t[k++] = (ch == '\n' || (ch >= 32 && ch < 127)) ? (char)ch : '.'; }
+    t[k] = 0; a64m_log(m, "[stop] kernel message buffer, last %u bytes:\n%s\n", k, t);
+}
 static double g_t0 = 0;   /* wall clock at the first a64m_run, for the speed line */
 static double mono_s(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9; }
 static void finish(A64Machine *m, A64MState st) {
     if (m->attempt) a64m_msgbuf_sync(m);
     m->state = st;
     if (m->reported_end) return;
+    if (m->attempt) msgbuf_tail(m);
     m->reported_end = true;
     if (st == A64M_FAULT) {
         char hist[A64_PC_HIST * 20 + 8];
