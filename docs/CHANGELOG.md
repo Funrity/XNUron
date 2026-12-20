@@ -1,5 +1,10 @@
 # История версий и разбор остановок
 
+## 0.4.806
+- MODELLED AppleKeyStore step: keybagd opens `IOService:/IOResources/AppleKeyStore` and calls user-client selector 0 (returns at once) and then selector 14, which blocks in the kernel (assumed: waiting for the SEP). The SVC hook rewrites selector 14 into selector 0 for that process (`[aks] MODELLED ...`; off with `XN_NOAKSFIX=1`). Result: `MKB_INIT: DONE EARLYBOOT SETUP`, `****** DONE MKB_INIT ****`, keybagd exits.
+- Next wall (not fixed): launchd (pid-id 42034fa) then spins in a workqueue thread churn: thread_selfid(372), kevent_id(375), workq_kernreturn(368) and bsdthread_terminate(361, stack 0x8c000) over and over, no further process is spawned in 20000 M steps.
+- Diagnostics: `XN_PROCDUMP=<substring>` (`procd:` mode), `XN_TRACEPC` accepts `V<hex>` user addresses and prints the frame-pointer chain and the mach message header/reply at the stub (`tpf:<fromM>:<pcs>` mode with `XN_TPFROM`).
+
 ## 0.4.805
 - launchd's `fstab` boot task now passes: a MODELLED blank 32 MiB HFS+ volume "Data" (image made by the real `mkfs.hfsplus`, `fsck.hfsplus` clean, non-zero pages in `hfs_blank.h`) is presented as GPT slot 2 = `disk0s2` in the RAM block store; `mount` prints `/dev/disk0s2 on /private/var (hfs, ...)`. Off with `XN_NODATAPART=1`.
 - Root cause of the kernel panic seen with the second partition (found with the new diagnostics): vfs_init_io_attributes stores `mp->mnt_devbsdunit = ctz(DKIOCGETTHROTTLEMASK answer)`; the modelled storage answers mask 0, so the unit is 64 and the throttle code uses `_throttle_io_info[64]`, one element past the 64-element static array (0xfffffff009134138, 400 bytes each, end 0xfffffff00913a538). Its timestamps overwrote the specfs hash table `speclisth` (0xfffffff00913a558) right behind it; a lookup of a clobbered bucket (dev 0x1000002) walked a bogus chain: "Kernel data abort", far 0xda. MODELLED fix: the kernel word at 0xfffffff007beb654 (`str w8,[x19,#2440]`) is changed to store 0 (unit 0). Off with `XN_NOTHROTTLEFIX=1`.
