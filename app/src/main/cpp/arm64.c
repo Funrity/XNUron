@@ -1445,6 +1445,7 @@ static void ds_rw_raw(A64 *c, uint64_t off, uint8_t *buf, uint64_t len, int wr) 
 static uint32_t gpt_crc32(const uint8_t *p, size_t n) { uint32_t c = 0xFFFFFFFFu; for (size_t i = 0; i < n; i++) { c ^= p[i]; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); } return ~c; }
 #include "hfs_blank.h"
 static uint8_t *g_gpt_hdr, *g_gpt_ent; static uint64_t g_gpt_entoff, g_gpt_entlen; static int g_gpt_st;   /* st 0 untried, 1 ready, 2 not applicable */
+void a64_gpt_reset(void) { free(g_gpt_hdr); free(g_gpt_ent); g_gpt_hdr = NULL; g_gpt_ent = NULL; g_gpt_entoff = g_gpt_entlen = 0; g_gpt_st = 0; }
 static void gpt_prepare(A64 *c) {
     uint8_t h[512]; g_gpt_st = 2; ds_rw_raw(c, 512, h, 512, 0);
     if (memcmp(h, "EFI PART", 8)) return;

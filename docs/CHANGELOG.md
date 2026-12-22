@@ -1,5 +1,10 @@
 # История версий и разбор остановок
 
+## 0.4.808
+- Phone log of 2026-12-22 ("the panic again"): the Kernel tab ended with `hfs_ValidateHFSPlusVolumeHeader: unknown Volume Signature : 0`, `hfs_mount ... error=22 for device disk0s2`, then the APFS root was unmounted, `pmu restarting`, `wdog panic (attempt 1)`: launchd's `fstab` boot task failed on the Data volume, so launchd rebooted the machine. That was not a kernel panic.
+- Cause: `gpt_prepare` keeps its result in process-wide statics (`g_gpt_st`, `g_gpt_ent`, `g_gpt_hdr`), and the MODELLED blank HFS+ pages are written into the per-machine block store only inside it. The app starts the emulator more than once in one process; on every start after the first, `gpt_prepare` was skipped, the new block store was empty and disk0s2 read as zeros. CI starts one process per run, so it never showed. Fix: `a64_gpt_reset()` at the start of every attempt (the state is rebuilt and the pages are seeded again). Not reproduced locally (one machine per host process); found by reading the log and the code.
+- The Kernel tab text copied from the phone was cut at exactly 20000 bytes (the first copy); the Save file holds the full log.
+
 ## 0.4.807
 - The "workqueue thread churn" of 0.4.806 was not a spin: launchd's main thread was blocked in `wait4(pid of keybagd)` which never returned, and the 30 s one-shot EVFILT_TIMER (ident -254) of its workloop only produced the periodic thread respawn. keybagd had called `exit(0)`, but its exiting thread sat in the kernel: exit1_internal -> IOUserClient cleanup -> AppleKeyStoreUserClient::clientClose (0xfffffff00899052c: `terminate(1)` + a second virtual call) -> AppleKeyStore provider close -> IOCommandGate::runAction sleeping on the SEP-driven gate.
 - MODELLED: `AppleKeyStoreUserClient::clientClose` returns kIOReturnSuccess at once (hook at 0x899052c, off with `XN_NOAKSFIX=1`, together with the selector-14 rewrite). keybagd now becomes a zombie, launchd's wait4 returns and it goes on to spawn xpcproxy and the daemons (coresymbolicationd, DMD/CoreData started and complain about missing directories in the blank Data volume).

@@ -179,6 +179,7 @@ const char *a64_jit_probe_report(void);
 void a64_jit_stats(const A64 *c, uint64_t *runs, uint64_t *ops, uint64_t *built, uint64_t *dead);
 /* Add virtual time (used by hosts that sleep while the guest idles). */
 void a64_advance_time(A64 *c, uint64_t ticks);
+void a64_gpt_reset(void);   /* forget the cached presented GPT: every machine start has a fresh block store that gpt_prepare must seed again */
 uint64_t a64_counter(const A64 *c);
 /* True when an interrupt is currently asserted towards the core. */
 bool a64_irq_asserted(const A64 *c);
