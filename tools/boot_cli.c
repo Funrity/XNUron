@@ -142,6 +142,17 @@ int main(int argc, char **argv) {
             { uint64_t pp = 0; int pr = a64_virt_to_phys(c7, va, &pp); fprintf(stderr, "[peek] %s @%llx (pa %llx%s):", sp, (unsigned long long)va, (unsigned long long)pp, pr ? " unmapped" : ""); } if (!ok) { fprintf(stderr, " unreadable\n"); continue; }
             for (unsigned z = 0; z < cnt; z++) { uint64_t pa8; uint8_t *q8; uint64_t v = 0; if (a64_virt_to_phys(c7, va + 8ull * z, &pa8) || !(q8 = a64m_ram_at(m, pa8, 8))) { fprintf(stderr, " %u=?", z); continue; } memcpy(&v, q8, 8); fprintf(stderr, " %u=%llx", z, (unsigned long long)v); }
             fprintf(stderr, "\n"); } }
+      if (getenv("XN_THREADS")) {   /* kernel thread census: thread structs found by w[33]==w[80]==own address in the kernel heap; prints wait event/queue words and the lowest frame-pointer-chain return addresses of the kernel stack ("[thr] <va> w0 w1 w4 stack: lr lr ...") */
+        unsigned nt = 0;
+        for (uint64_t va = 0xffffffe000800000ull; va < 0xffffffe001400000ull && nt < 200; va += 16) { uint64_t pa8, w33 = 0, w80 = 0; uint8_t *q8;
+          if (a64_virt_to_phys(c, va + 264, &pa8) || !(q8 = a64m_ram_at(m, pa8, 8))) continue; memcpy(&w33, q8, 8); if (w33 != va) continue;
+          if (a64_virt_to_phys(c, va + 640, &pa8) || !(q8 = a64m_ram_at(m, pa8, 8))) continue; memcpy(&w80, q8, 8); if (w80 != va) continue;
+          uint64_t w[20] = {0}; for (int z = 0; z < 20; z++) { if (!a64_virt_to_phys(c, va + 8 * z, &pa8) && (q8 = a64m_ram_at(m, pa8, 8))) memcpy(&w[z], q8, 8); }
+          fprintf(stderr, "[thr] %llx w0=%llx w1=%llx w4=%llx stack=%llx:", (unsigned long long)va, (unsigned long long)w[0], (unsigned long long)w[1], (unsigned long long)w[4], (unsigned long long)w[18]); nt++;
+          uint64_t sb = w[18]; int shown = 0;
+          if (sb >> 36 == 0xffffffeull) for (uint64_t a = sb; a < sb + 0x4000 && shown < 14; a += 8) { uint64_t v = 0, nx = 0; if (a64_virt_to_phys(c, a, &pa8) || !(q8 = a64m_ram_at(m, pa8, 8))) continue; memcpy(&v, q8, 8); if (a64_virt_to_phys(c, a + 8, &pa8) || !(q8 = a64m_ram_at(m, pa8, 8))) continue; memcpy(&nx, q8, 8);
+            if (v > a && v < sb + 0x4000 && nx >= 0xfffffff007004000ull && nx < 0xfffffff00a000000ull && (nx & 3) == 0) { fprintf(stderr, " %llx", (unsigned long long)(nx & 0xfffffffffull)); shown++; } }
+          fprintf(stderr, "\n"); } }
       if (getenv("XN_SCAN64")) { uint64_t want = strtoull(getenv("XN_SCAN64"), NULL, 16); unsigned hits = 0;   /* kernel image 64-bit word scan (stride 8): "[scan64] <va> w-3..w0 (the 3 words before, then the match)" */
         for (uint64_t va = 0xfffffff007004000ull; va < 0xfffffff00a400000ull && hits < 60; va += 8) { uint64_t pa8, w = 0; uint8_t *q8; if (a64_virt_to_phys(c, va, &pa8) || !(q8 = a64m_ram_at(m, pa8, 8))) continue; memcpy(&w, q8, 8); if (w == want) { fprintf(stderr, "[scan64] %llx:", (unsigned long long)va); for (int z = -3; z <= 0; z++) { uint64_t x = 0; if (!a64_virt_to_phys(c, va + 8 * z, &pa8) && (q8 = a64m_ram_at(m, pa8, 8))) memcpy(&x, q8, 8); fprintf(stderr, " %llx", (unsigned long long)x); } fprintf(stderr, "\n"); hits++; } } }
       if (getenv("XN_SCANW")) { uint32_t want = (uint32_t)strtoul(getenv("XN_SCANW"), NULL, 16), mask = getenv("XN_SCANM") ? (uint32_t)strtoul(getenv("XN_SCANM"), NULL, 16) : 0xffffffe0u; unsigned hits = 0;   /* kernel text scan: word & mask == want (default: mov wN,#400 = 52803200) */
