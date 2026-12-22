@@ -1,5 +1,10 @@
 # История версий и разбор остановок
 
+## 0.4.807
+- The "workqueue thread churn" of 0.4.806 was not a spin: launchd's main thread was blocked in `wait4(pid of keybagd)` which never returned, and the 30 s one-shot EVFILT_TIMER (ident -254) of its workloop only produced the periodic thread respawn. keybagd had called `exit(0)`, but its exiting thread sat in the kernel: exit1_internal -> IOUserClient cleanup -> AppleKeyStoreUserClient::clientClose (0xfffffff00899052c: `terminate(1)` + a second virtual call) -> AppleKeyStore provider close -> IOCommandGate::runAction sleeping on the SEP-driven gate.
+- MODELLED: `AppleKeyStoreUserClient::clientClose` returns kIOReturnSuccess at once (hook at 0x899052c, off with `XN_NOAKSFIX=1`, together with the selector-14 rewrite). keybagd now becomes a zombie, launchd's wait4 returns and it goes on to spawn xpcproxy and the daemons (coresymbolicationd, DMD/CoreData started and complain about missing directories in the blank Data volume).
+- Diagnostics: `XN_TPDUMP=<va>:<n>` (guest memory at the first tp hit; `tpd:` mode), `XN_SCAN64` (`s64:`), `XN_THREADS` (`thr:`, kernel thread census with stack return addresses).
+
 ## 0.4.806
 - MODELLED AppleKeyStore step: keybagd opens `IOService:/IOResources/AppleKeyStore` and calls user-client selector 0 (returns at once) and then selector 14, which blocks in the kernel (assumed: waiting for the SEP). The SVC hook rewrites selector 14 into selector 0 for that process (`[aks] MODELLED ...`; off with `XN_NOAKSFIX=1`). Result: `MKB_INIT: DONE EARLYBOOT SETUP`, `****** DONE MKB_INIT ****`, keybagd exits.
 - Next wall (not fixed): launchd (pid-id 42034fa) then spins in a workqueue thread churn: thread_selfid(372), kevent_id(375), workq_kernreturn(368) and bsdthread_terminate(361, stack 0x8c000) over and over, no further process is spawned in 20000 M steps.
