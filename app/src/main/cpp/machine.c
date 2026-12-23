@@ -259,7 +259,7 @@ int a64m_add_unknown_mmio_auto(A64Machine *m, uint64_t pa, uint64_t size, const 
 int a64m_unknown_summary(A64Machine *m, char *out, size_t cap) {
     size_t n = 0; int cnt = 0; if (cap) out[0] = 0;
     for (int k = 0; k < g_unk_n; k++) if (g_unk[k].m == m && (g_unk[k].reads || g_unk[k].writes)) {
-        cnt++; if (n + 260 < cap) n += (size_t)snprintf(out + n, cap - n, " %s@%llx=%ur/%uw(last+0x%llx; first:%s)", g_unk[k].label[0] ? g_unk[k].label : "'mem'", (unsigned long long)g_unk[k].pa, g_unk[k].reads, g_unk[k].writes, (unsigned long long)g_unk[k].last_off, g_unk[k].ac);
+        cnt++; if (n + 260 < cap) n += (size_t)snprintf(out + n, cap - n, " %s=%ur/%uw(last+0x%llx; first:%s)", g_unk[k].label[0] ? g_unk[k].label : "'mem'", g_unk[k].reads, g_unk[k].writes, (unsigned long long)g_unk[k].last_off, g_unk[k].ac);
     }
     return cnt;
 }

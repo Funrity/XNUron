@@ -1,5 +1,10 @@
 # История версий и разбор остановок
 
+## 0.4.809
+- Kernel hang after ~9 G steps fixed (phone and CI: EL1 loop with interrupts masked, `exceptions` frozen). Cause: the temperature (MTR) sensor code writes 1 to a start/busy register and polls it until 0, and retries while bit 31 of a read register is set; our pmgr blocks returned the written 1 / the 0x800008c0 placeholder forever.
+- MODELLED (ASSUMPTION): pmgr 0x23b280000 +0x10, 0x210e70000 +0x70010, 0x211e70000 +0x70010 read 0; 0x23b000000 +0xa000c/+0xa0024 read 0x8c0. Real sensor behaviour is not modelled.
+- CI 16 G steps: exceptions keep growing, userspace runs further.
+
 ## 0.4.808
 - Phone log of 2026-12-22 ("the panic again"): the Kernel tab ended with `hfs_ValidateHFSPlusVolumeHeader: unknown Volume Signature : 0`, `hfs_mount ... error=22 for device disk0s2`, then the APFS root was unmounted, `pmu restarting`, `wdog panic (attempt 1)`: launchd's `fstab` boot task failed on the Data volume, so launchd rebooted the machine. That was not a kernel panic.
 - Cause: `gpt_prepare` keeps its result in process-wide statics (`g_gpt_st`, `g_gpt_ent`, `g_gpt_hdr`), and the MODELLED blank HFS+ pages are written into the per-machine block store only inside it. The app starts the emulator more than once in one process; on every start after the first, `gpt_prepare` was skipped, the new block store was empty and disk0s2 read as zeros. CI starts one process per run, so it never showed. Fix: `a64_gpt_reset()` at the start of every attempt (the state is rebuilt and the pages are seeded again). Not reproduced locally (one machine per host process); found by reading the log and the code.
