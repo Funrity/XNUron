@@ -17,7 +17,7 @@ typedef struct { uint32_t x, y, state, seq, ctrl, status; } Touch;
 struct A64Machine {
     A64MachineKind kind;
     /* the kernel video console as text (0.4.812): what the guest paints with attributes 0, as lines; see vc_cell() */
-    struct { char line[512]; int n; uint32_t pcol, prow, lcol, lrow; int have_pend, have_last; uint32_t pch; } vc;
+    struct { char line[512]; int n; uint32_t pcol, prow, lcol, lrow; int have_pend, have_last; uint32_t pch; unsigned long long cells, lines; } vc;
     A64 cpu;
     uint8_t *ram; uint64_t ram_base, ram_size;
     volatile int stop;
@@ -862,7 +862,7 @@ static double mono_s(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, 
  * one at another cell; a line ends when the position goes to another row or does not advance. Wrapped lines show as separate lines. */
 static void vc_emit(A64Machine *m) {
     int n = m->vc.n; while (n > 0 && m->vc.line[n - 1] == ' ') n--;
-    if (n > 0) { m->vc.line[n] = 0; a64m_log(m, "[console] %s\n", m->vc.line); }
+    if (n > 0) { m->vc.line[n] = 0; m->vc.lines++; a64m_log(m, "[console] %s\n", m->vc.line); }
     m->vc.n = 0;
 }
 static void vc_commit(A64Machine *m, uint32_t col, uint32_t row, uint32_t ch) {
@@ -872,6 +872,7 @@ static void vc_commit(A64Machine *m, uint32_t col, uint32_t row, uint32_t ch) {
 }
 static void vc_cell(void *arg, uint32_t col, uint32_t row, uint32_t ch) {
     A64Machine *m = (A64Machine *)arg;
+    m->vc.cells++;
     if (m->vc.have_pend && col == m->vc.pcol && row == m->vc.prow) { m->vc.pch = ch; return; }
     if (m->vc.have_pend) vc_commit(m, m->vc.pcol, m->vc.prow, m->vc.pch);
     m->vc.pcol = col; m->vc.prow = row; m->vc.pch = ch; m->vc.have_pend = 1;
@@ -894,6 +895,7 @@ static void finish(A64Machine *m, A64MState st) {
                  m->cpu.err, hist, m->cpu.el, (unsigned long long)m->cpu.steps, (unsigned long long)m->cpu.exc_count,
                  (unsigned long long)m->cpu.esr_el1, (unsigned long long)m->cpu.elr_el1, (unsigned long long)m->cpu.far_el1);
         { double dt = g_t0 ? mono_s() - g_t0 : 0; if (dt > 0.001) a64m_log(m, "[emu] speed: %.1f s wall clock since the first run call, %.2f million guest instructions per second on average (includes time spent drawing/idle in the app)\n", dt, (double)m->cpu.steps / dt / 1e6); }
+        a64m_log(m, "[console] glyphs seen %llu, lines written %llu\n", m->vc.cells, m->vc.lines);
         a64m_log(m, "[hle] paint32 st=%d replaced=%llu declined=%llu steps-saved=%llu", m->cpu.hle_st, (unsigned long long)m->cpu.hle_calls, (unsigned long long)m->cpu.hle_decl, (unsigned long long)m->cpu.hle_saved);
         a64m_log(m, "[hle] sha256 st=%d replaced=%llu declined=%llu steps-saved=%llu", m->cpu.sha_st, (unsigned long long)m->cpu.sha_calls, (unsigned long long)m->cpu.sha_decl, (unsigned long long)m->cpu.sha_saved);
         { uint64_t jr, jb, jc, jf; a64_jit_nstats(&m->cpu, &jr, &jb, &jc, &jf); uint64_t r2, o2, b2, d2; a64_jit_stats(&m->cpu, &r2, &o2, &b2, &d2); a64m_log(m, "[jit-native] native block runs=%llu direct-links=%llu compiled=%llu compile-failed=%llu | block-cache runs=%llu ops=%llu blocks built=%llu\n", (unsigned long long)jr, (unsigned long long)jb, (unsigned long long)jc, (unsigned long long)jf, (unsigned long long)r2, (unsigned long long)o2, (unsigned long long)b2); }
