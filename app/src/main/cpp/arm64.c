@@ -1425,6 +1425,7 @@ static int hle_wrbuf(A64 *c, uint64_t va, const uint8_t *src, uint64_t len) {   
  * IOMedia::read/write (new signature: this, client, byteStart, IOMemoryDescriptor*, IOStorageAttributes*, IOStorageCompletion*) are replaced by this HLE:
  * bounds check against the media size ([this+168]) and base ([this+160]); the descriptor's kernel-virtual ranges (count [d+104], array [d+96], 16-byte {addr,len}, total length [d+80])
  * are filled from / copied into the store; then completion->action(target, parameter, 0, bytes) is called (re-entering this hook as the return address) and the call returns 0. */
+_Static_assert(HFS_BLANK_BYTES == (128ull << 20), "attempt.c g_dsk_bytes uses 128 MiB");
 typedef struct DsBlk { struct DsBlk *next; uint64_t lba; uint8_t d[4096]; } DsBlk;
 static DsBlk *ds_find(A64 *c, uint64_t lba, int create) {
     if (!c->ds_tab) { if (!create) return NULL; c->ds_tab = calloc(4096, sizeof(DsBlk *)); if (!c->ds_tab) return NULL; }
