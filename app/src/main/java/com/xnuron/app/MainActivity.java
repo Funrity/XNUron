@@ -549,9 +549,9 @@ public class MainActivity extends Activity {
         if (gotE && !warnedUnsupported && emuText.indexOf(UNSUPPORTED_TAG) >= 0) { warnedUnsupported = true; Toast.makeText(this, "Unsupported iOS version or device: see the Emulator log (the attempt still runs)", Toast.LENGTH_LONG).show(); }
         if (gotE) { emuView.setText(tail(emuText)); if (tab == TAB_EMU) emuScroll.post(() -> emuScroll.fullScroll(View.FOCUS_DOWN)); }
         for (int guard = 0; guard < 64; guard++) {
-            String f = Native.readLogKind(h, 3, fullOffset);
-            if (f.isEmpty()) break;
-            fullText.append(f); fullDirty = true;
+            String fl = Native.readLogKind(h, 3, fullOffset);
+            if (fl.isEmpty()) break;
+            fullText.append(fl); fullDirty = true;
         }
         if (fullText.length() > MAX_FULL_CHARS) fullText.delete(0, fullText.length() - MAX_FULL_CHARS);
         if (fullDirty && tab == TAB_FULL && logPanel.getVisibility() == View.VISIBLE) refreshFullView();
