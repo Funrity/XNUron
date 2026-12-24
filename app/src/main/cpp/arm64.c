@@ -1425,7 +1425,6 @@ static int hle_wrbuf(A64 *c, uint64_t va, const uint8_t *src, uint64_t len) {   
  * IOMedia::read/write (new signature: this, client, byteStart, IOMemoryDescriptor*, IOStorageAttributes*, IOStorageCompletion*) are replaced by this HLE:
  * bounds check against the media size ([this+168]) and base ([this+160]); the descriptor's kernel-virtual ranges (count [d+104], array [d+96], 16-byte {addr,len}, total length [d+80])
  * are filled from / copied into the store; then completion->action(target, parameter, 0, bytes) is called (re-entering this hook as the return address) and the call returns 0. */
-_Static_assert(HFS_BLANK_BYTES == (128ull << 20), "attempt.c g_dsk_bytes uses 128 MiB");
 typedef struct DsBlk { struct DsBlk *next; uint64_t lba; uint8_t d[4096]; } DsBlk;
 static DsBlk *ds_find(A64 *c, uint64_t lba, int create) {
     if (!c->ds_tab) { if (!create) return NULL; c->ds_tab = calloc(4096, sizeof(DsBlk *)); if (!c->ds_tab) return NULL; }
@@ -1445,6 +1444,7 @@ static void ds_rw_raw(A64 *c, uint64_t off, uint8_t *buf, uint64_t len, int wr) 
    removed (APFS moves up to slot 1, the entry table CRC and the header CRC are recomputed); nothing else on the disk changes. Off with XN_NOGPTSWAP=1 (then boot-args use rd=disk0s2s1). */
 static uint32_t gpt_crc32(const uint8_t *p, size_t n) { uint32_t c = 0xFFFFFFFFu; for (size_t i = 0; i < n; i++) { c ^= p[i]; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); } return ~c; }
 #include "hfs_blank.h"
+_Static_assert(HFS_BLANK_BYTES == (128ull << 20), "attempt.c g_dsk_bytes uses 128 MiB");
 static uint8_t *g_gpt_hdr, *g_gpt_ent; static uint64_t g_gpt_entoff, g_gpt_entlen; static int g_gpt_st;   /* st 0 untried, 1 ready, 2 not applicable */
 void a64_gpt_reset(void) { free(g_gpt_hdr); free(g_gpt_ent); g_gpt_hdr = NULL; g_gpt_ent = NULL; g_gpt_entoff = g_gpt_entlen = 0; g_gpt_st = 0; }
 static void gpt_prepare(A64 *c) {
