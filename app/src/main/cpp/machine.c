@@ -7,6 +7,8 @@
 #include <pthread.h>
 
 #define LOG_CAP (1u << 20)
+#define LOG_CAP_FULL (24u << 20)   /* stream 3: the full chronological log (raw, lines are NOT collapsed) */
+static size_t log_cap(int s) { return s == 3 ? LOG_CAP_FULL : LOG_CAP; }
 static int g_quiet_exc; static int g_diag_dumped;
 
 typedef struct { uint64_t addr; uint32_t enable, frame; } Fb;
@@ -19,7 +21,7 @@ struct A64Machine {
     volatile int stop;
     A64MState state;
     pthread_mutex_t lock;
-    char *slog[3]; size_t slen[3];
+    char *slog[4]; size_t slen[4];
     /* collapsing of identical consecutive GUEST output lines (the kernel's AppleT8015TempSensor timeout line fills the 1 MiB log): complete lines are held until the newline */
     bool collapse; char gl_cur[600], gl_prev[600]; size_t gl_n, gl_pn; bool gl_pv; unsigned gl_rep;
     Fb fb; Touch touch;
@@ -37,7 +39,7 @@ struct A64Machine {
 /* Three streams: ALL (chronological, what tests read), GUEST (only what the guest itself wrote: UART / HLE output)
  * and EMU (only what the emulator says about itself). */
 static void stream_add(A64Machine *m, int s, const char *p, size_t n) {
-    const size_t cap = LOG_CAP - 32;
+    const size_t cap = log_cap(s) - 32;
     if (m->slen[s] >= cap) return;
     if (n > cap - m->slen[s]) n = cap - m->slen[s];
     memcpy(m->slog[s] + m->slen[s], p, n); m->slen[s] += n;
@@ -73,6 +75,7 @@ static void pmp_trace_line(A64Machine *m) {
 static void guest_flush(A64Machine *m) { if (m->gl_n) guest_line_done(m, false); guest_note(m); }   /* lock held */
 static void log_raw_k(A64Machine *m, const char *s, size_t n, int kind) {   /* kind: 1 guest, 2 emulator */
     pthread_mutex_lock(&m->lock);
+    stream_add(m, 3, s, n);   /* the full log: everything, in the order it happened, with every repeated line */
     if (kind == 1 && m->collapse) {
         for (size_t i = 0; i < n; i++) { m->gl_cur[m->gl_n++] = s[i]; if (s[i] == '\n') guest_line_done(m, true); else if (m->gl_n >= sizeof m->gl_cur) guest_line_done(m, false); }
     } else {
@@ -91,7 +94,7 @@ void a64m_log(A64Machine *m, const char *fmt, ...) {
     log_raw_k(m, b, (size_t)n, 2);
 }
 size_t a64m_log_read_kind(A64Machine *m, int kind, size_t off, char *buf, size_t cap) {
-    if (kind < 0 || kind > 2) return 0;
+    if (kind < 0 || kind > 3) return 0;
     pthread_mutex_lock(&m->lock);
     size_t n = off < m->slen[kind] ? m->slen[kind] - off : 0; if (n > cap) n = cap;
     if (n) memcpy(buf, m->slog[kind] + off, n);
@@ -382,8 +385,8 @@ static A64Machine *alloc_m(A64MachineKind k, uint64_t base, uint64_t size) {
     A64Machine *m = calloc(1, sizeof *m); if (!m) return NULL;
     m->kind = k; m->ram_base = base; m->ram_size = size;
     m->ram = calloc(1, size);
-    for (int s = 0; s < 3; s++) m->slog[s] = calloc(1, LOG_CAP);
-    if (!m->ram || !m->slog[0] || !m->slog[1] || !m->slog[2]) { free(m->ram); for (int s = 0; s < 3; s++) free(m->slog[s]); free(m); return NULL; }
+    for (int s = 0; s < 4; s++) m->slog[s] = calloc(1, log_cap(s));
+    if (!m->ram || !m->slog[0] || !m->slog[1] || !m->slog[2] || !m->slog[3]) { free(m->ram); for (int s = 0; s < 4; s++) free(m->slog[s]); free(m); return NULL; }
     pthread_mutex_init(&m->lock, NULL);
     a64_init(&m->cpu, m->ram, base, size);
     m->state = A64M_CREATED;
@@ -416,7 +419,7 @@ void a64m_destroy(A64Machine *m) {
     if (!m) return;
     for (int k = 0; k < g_unk_n; k++) if (g_unk[k].m == m) memset(&g_unk[k], 0, sizeof g_unk[k]);   /* drop the unknown-block entries of this machine (a later machine can get the same address and would inherit them) */
     for (unsigned k = 0; k < 24; k++) if (g_rr[k].m == m) g_rr[k].label[0] = 0;
-    pthread_mutex_destroy(&m->lock); a64_jit_free(&m->cpu); free(m->cpu.cov); free(m->cpu.callseen); free(m->ram); for (int s = 0; s < 3; s++) free(m->slog[s]); free(m);
+    pthread_mutex_destroy(&m->lock); a64_jit_free(&m->cpu); free(m->cpu.cov); free(m->cpu.callseen); free(m->ram); for (int s = 0; s < 4; s++) free(m->slog[s]); free(m);
 }
 A64 *a64m_cpu(A64Machine *m) { return &m->cpu; }
 void a64m_mark_raw(A64Machine *m) { m->raw = true; }

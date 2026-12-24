@@ -1,5 +1,8 @@
 # История версий и разбор остановок
 
+## 0.4.811
+- New "Full" log tab: everything in the order it happened (kernel and emulator lines mixed), every repeated line kept (the Kernel tab collapses repeats into `[last line repeated N more times]`), limit 24 MiB instead of 1 MiB. Copy/Save work as in the other tabs. Native: a fourth log stream (kind 3).
+
 ## 0.4.810
 - MODELLED: blank Data volume is now 128 MiB (was 32 MiB). On the phone hfs reported VeryLowDisk (freeblks 3) and `disk0s2: general error`; the CI boot did not reproduce it, so this is a hypothesis. Media size in attempt.c follows the template (static assert).
 

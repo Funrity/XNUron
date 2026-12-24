@@ -43,29 +43,31 @@ public class MainActivity extends Activity {
     private static final int MAX_LOG_CHARS = 1_100_000;    // keeps the whole native log (1 MiB) for Copy
     private static final int VIEW_TAIL_CHARS = 150_000;    // the text views only show the end of it (a huge TextView is slow)
     private static final long MAX_FILE_BYTES = 64L << 20;
-    private static final int TAB_KERNEL = 0, TAB_EMU = 1;
+    private static final int TAB_KERNEL = 0, TAB_EMU = 1, TAB_FULL = 2;
+    private static final int MAX_FULL_CHARS = 25_000_000;   // 0.4.811: the Full tab keeps the whole chronological log (native side: 24 MiB)
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Ui t;
     private Button run, choose;
-    private final Button[] tabButtons = new Button[2];
+    private final Button[] tabButtons = new Button[3];
     private FrameLayout runLayer;
     private LinearLayout logPanel;
     private TextView runStatus;
     private Button logsBtn, stopBtn;
     private TextView fileTitle, fileSub, status;
     private FrameLayout content;
-    private ScrollView kernelScroll, emuScroll;
-    private TextView kernelView, emuView;
+    private ScrollView kernelScroll, emuScroll, fullScroll;
+    private TextView kernelView, emuView, fullView;
     private EmuView emu;
     private int tab = TAB_KERNEL;
 
     private volatile long handle;
     private Thread emuThread;
-    private final int[] kernelOffset = new int[1], emuOffset = new int[1];
+    private final int[] kernelOffset = new int[1], emuOffset = new int[1], fullOffset = new int[1];
     private long lastFrame = -1;
     private boolean autoSwitchedToDisplay;
-    private final StringBuilder kernelText = new StringBuilder(), emuText = new StringBuilder();
+    private final StringBuilder kernelText = new StringBuilder(), emuText = new StringBuilder(), fullText = new StringBuilder();
+    private boolean fullDirty;
 
     private Uri chosen;
     private String chosenName = "";
@@ -131,11 +133,14 @@ public class MainActivity extends Activity {
         emu = new EmuView(this);
         emu.clear("No display output");
         emu.setTouchListener((x, y, down) -> { long h = handle; if (h != 0) Native.touch(h, x, y, down); });
-        kernelView = mono(); emuView = mono();
+        kernelView = mono(); emuView = mono(); fullView = mono();
         kernelView.setHint("Nothing written by the kernel yet. This tab shows only what the guest itself prints.");
         kernelView.setHintTextColor(t.onSurfaceVariant);
         kernelScroll = new ScrollView(this); kernelScroll.addView(kernelView);
         emuScroll = new ScrollView(this); emuScroll.addView(emuView);
+        fullView.setHint("Nothing yet. This tab is everything in the order it happened (kernel and emulator), every repeated line kept.");
+        fullView.setHintTextColor(t.onSurfaceVariant);
+        fullScroll = new ScrollView(this); fullScroll.addView(fullView);
 
         runLayer = new FrameLayout(this);
         runLayer.setBackgroundColor(Color.BLACK);
@@ -168,8 +173,8 @@ public class MainActivity extends Activity {
         LinearLayout seg = new LinearLayout(this);
         seg.setBackground(t.shape(t.container, 60));
         seg.setPadding(t.dp(4), t.dp(4), t.dp(4), t.dp(4));
-        String[] names = { "Kernel", "Normal" };
-        for (int i = 0; i < 2; i++) {
+        String[] names = { "Kernel", "Normal", "Full" };
+        for (int i = 0; i < 3; i++) {
             final int idx = i;
             tabButtons[i] = t.pill(this, names[i], Color.TRANSPARENT, t.onSurfaceVariant, 40, 14f);
             tabButtons[i].setOnClickListener(v -> selectTab(idx));
@@ -233,10 +238,11 @@ public class MainActivity extends Activity {
     private void selectTab(int which) {
         tab = which;
         content.removeAllViews();
-        View v = which == TAB_KERNEL ? kernelScroll : emuScroll;
+        View v = which == TAB_KERNEL ? kernelScroll : which == TAB_FULL ? fullScroll : emuScroll;
         content.addView(v, new FrameLayout.LayoutParams(-1, -1));
         if (which == TAB_EMU) refreshEmuView();
-        for (int i = 0; i < 2; i++) {
+        if (which == TAB_FULL) refreshFullView();
+        for (int i = 0; i < 3; i++) {
             boolean on = i == which;
             t.style(tabButtons[i], on ? t.containerHigh : Color.TRANSPARENT, on ? t.onSurface : t.onSurfaceVariant);
         }
@@ -245,7 +251,9 @@ public class MainActivity extends Activity {
     private void showLogs(boolean on) {
         logPanel.setVisibility(on ? View.VISIBLE : View.GONE);
         if (on) {
+            if (tab == TAB_FULL) refreshFullView();
             if (tab == TAB_KERNEL) kernelScroll.post(() -> kernelScroll.fullScroll(View.FOCUS_DOWN));
+            else if (tab == TAB_FULL) fullScroll.post(() -> fullScroll.fullScroll(View.FOCUS_DOWN));
             else emuScroll.post(() -> emuScroll.fullScroll(View.FOCUS_DOWN));
         }
     }
@@ -277,6 +285,11 @@ public class MainActivity extends Activity {
     }
 
     /** Emulator tab: emulator messages once a run produced some, otherwise the file inspection report. */
+    /** The Full view is rebuilt only while it is shown (a 150 KB text every poll for a hidden tab would be wasted work). */
+    private void refreshFullView() {
+        fullDirty = false; fullView.setText(fullText.length() > VIEW_TAIL_CHARS ? fullText.substring(fullText.length() - VIEW_TAIL_CHARS) : fullText.toString());
+        fullScroll.post(() -> fullScroll.fullScroll(View.FOCUS_DOWN));
+    }
     private void refreshEmuView() { emuView.setText(emuText.length() > 0 ? tail(emuText) : diagText); }
 
     /** The last VIEW_TAIL_CHARS characters (the views are not meant to hold the whole log; Copy uses the full text). */
@@ -314,10 +327,10 @@ public class MainActivity extends Activity {
 
     /** The whole text of the log tab that is currently shown (Kernel or Normal). */
     private String currentLogText() {
-        CharSequence txt = tab == TAB_KERNEL ? kernelText : (emuText.length() > 0 ? emuText : diagText);
+        CharSequence txt = tab == TAB_KERNEL ? kernelText : tab == TAB_FULL ? fullText : (emuText.length() > 0 ? emuText : diagText);
         return txt == null ? "" : txt.toString();
     }
-    private String currentLogName() { return tab == TAB_KERNEL ? "kernel" : "normal"; }
+    private String currentLogName() { return tab == TAB_KERNEL ? "kernel" : tab == TAB_FULL ? "full" : "normal"; }
 
     /** 0.4.68: copies the whole log of the shown tab. The clipboard cannot hold much more than about 1 MB, so a log that is too big says so and points to Save. */
     private void copyCurrentLog() {
@@ -433,7 +446,7 @@ public class MainActivity extends Activity {
     private void startEmulation() {
         if (handle != 0) return;
         final int src = effectiveSource();
-        warnedUnsupported = false; kernelText.setLength(0); emuText.setLength(0); kernelOffset[0] = 0; emuOffset[0] = 0;
+        warnedUnsupported = false; kernelText.setLength(0); emuText.setLength(0); fullText.setLength(0); kernelOffset[0] = 0; emuOffset[0] = 0; fullOffset[0] = 0; fullView.setText("");
         kernelView.setText(""); refreshEmuView(); lastFrame = -1;
         { int[] rs = Ui.RES[Ui.resolution(this)]; Native.setVideoSize(rs[0], rs[1]); emu.resize(Native.fbWidth(), Native.fbHeight()); }   // 0.4.85: resolution setting, applies from this start
         Native.setRootfs(true);   // 0.4.782: always the full APFS rootfs, the restore ramdisk option is gone
@@ -535,6 +548,13 @@ public class MainActivity extends Activity {
         if (emuText.length() > MAX_LOG_CHARS) emuText.delete(0, emuText.length() - MAX_LOG_CHARS);
         if (gotE && !warnedUnsupported && emuText.indexOf(UNSUPPORTED_TAG) >= 0) { warnedUnsupported = true; Toast.makeText(this, "Unsupported iOS version or device: see the Emulator log (the attempt still runs)", Toast.LENGTH_LONG).show(); }
         if (gotE) { emuView.setText(tail(emuText)); if (tab == TAB_EMU) emuScroll.post(() -> emuScroll.fullScroll(View.FOCUS_DOWN)); }
+        for (int guard = 0; guard < 64; guard++) {
+            String f = Native.readLogKind(h, 3, fullOffset);
+            if (f.isEmpty()) break;
+            fullText.append(f); fullDirty = true;
+        }
+        if (fullText.length() > MAX_FULL_CHARS) fullText.delete(0, fullText.length() - MAX_FULL_CHARS);
+        if (fullDirty && tab == TAB_FULL && logPanel.getVisibility() == View.VISIBLE) refreshFullView();
         String stt = stateName(Native.state(h)) + " - " + Native.steps(h) + " instructions";
         status.setText(stt); runStatus.setText(stt);
     }
