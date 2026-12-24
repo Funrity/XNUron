@@ -1,5 +1,8 @@
 # История версий и разбор остановок
 
+## 0.4.810
+- MODELLED: blank Data volume is now 128 MiB (was 32 MiB). On the phone hfs reported VeryLowDisk (freeblks 3) and `disk0s2: general error`; the CI boot did not reproduce it, so this is a hypothesis. Media size in attempt.c follows the template (static assert).
+
 ## 0.4.809
 - Kernel hang after ~9 G steps fixed (phone and CI: EL1 loop with interrupts masked, `exceptions` frozen). Cause: the temperature (MTR) sensor code writes 1 to a start/busy register and polls it until 0, and retries while bit 31 of a read register is set; our pmgr blocks returned the written 1 / the 0x800008c0 placeholder forever.
 - MODELLED (ASSUMPTION): pmgr 0x23b280000 +0x10, 0x210e70000 +0x70010, 0x211e70000 +0x70010 read 0; 0x23b000000 +0xa000c/+0xa0024 read 0x8c0. Real sensor behaviour is not modelled.
