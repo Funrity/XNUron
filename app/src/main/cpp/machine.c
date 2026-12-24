@@ -16,6 +16,8 @@ typedef struct { uint32_t x, y, state, seq, ctrl, status; } Touch;
 
 struct A64Machine {
     A64MachineKind kind;
+    /* the kernel video console as text (0.4.812): what the guest paints with attributes 0, as lines; see vc_cell() */
+    struct { char line[512]; int n; uint32_t pcol, prow, lcol, lrow; int have_pend, have_last; uint32_t pch; } vc;
     A64 cpu;
     uint8_t *ram; uint64_t ram_base, ram_size;
     volatile int stop;
@@ -399,6 +401,7 @@ A64Machine *a64m_create_system_at(uint64_t ram_size, uint64_t base) {
     A64Machine *m = alloc_m(A64M_KIND_SYSTEM, base, ram_size);
     if (!m) return NULL;
     a64_system_init(&m->cpu);
+    m->cpu.vc_cb = vc_cell; m->cpu.vc_arg = m;
     A64Dev d[4] = {
         { A64M_UART_BASE, 0x1000, uart_r, uart_w, m, "uart" },
         { A64M_FB_BASE, 0x1000, fb_r, fb_w, m, "fb" },
@@ -852,10 +855,35 @@ static void msgbuf_tail(A64Machine *m) {
 }
 static double g_t0 = 0;   /* wall clock at the first a64m_run, for the speed line */
 static double mono_s(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9; }
+/* Userspace console output (launchd, daemons) reaches neither the UART nor the kernel message buffer: with no serial console the kernel
+ * only paints it on the screen. The cpu reports every ordinary glyph (column, row, character); here they become text lines in the "Normal" log.
+ * The kernel paints the cursor cell as a blank first and then the real character at the same cell, so a paint is held back until the next
+ * one at another cell; a line ends when the position goes to another row or does not advance. Wrapped lines show as separate lines. */
+static void vc_emit(A64Machine *m) {
+    int n = m->vc.n; while (n > 0 && m->vc.line[n - 1] == ' ') n--;
+    if (n > 0) { m->vc.line[n] = 0; a64m_log(m, "[console] %s\n", m->vc.line); }
+    m->vc.n = 0;
+}
+static void vc_commit(A64Machine *m, uint32_t col, uint32_t row, uint32_t ch) {
+    if (m->vc.have_last && (row != m->vc.lrow || col <= m->vc.lcol)) vc_emit(m);
+    if (m->vc.n < (int)sizeof m->vc.line - 2) m->vc.line[m->vc.n++] = (ch >= 32 && ch < 127) ? (char)ch : ' ';
+    m->vc.lcol = col; m->vc.lrow = row; m->vc.have_last = 1;
+}
+static void vc_cell(void *arg, uint32_t col, uint32_t row, uint32_t ch) {
+    A64Machine *m = (A64Machine *)arg;
+    if (m->vc.have_pend && col == m->vc.pcol && row == m->vc.prow) { m->vc.pch = ch; return; }
+    if (m->vc.have_pend) vc_commit(m, m->vc.pcol, m->vc.prow, m->vc.pch);
+    m->vc.pcol = col; m->vc.prow = row; m->vc.pch = ch; m->vc.have_pend = 1;
+}
+static void vc_finish(A64Machine *m) {
+    if (m->vc.have_pend) { vc_commit(m, m->vc.pcol, m->vc.prow, m->vc.pch); m->vc.have_pend = 0; }
+    vc_emit(m);
+}
 static void finish(A64Machine *m, A64MState st) {
     if (m->attempt) a64m_msgbuf_sync(m);
     m->state = st;
     if (m->reported_end) return;
+    vc_finish(m);
     if (m->attempt) msgbuf_tail(m);
     m->reported_end = true;
     if (st == A64M_FAULT) {

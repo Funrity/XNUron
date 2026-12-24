@@ -1389,6 +1389,8 @@ static int hle_paint32(A64 *c) {
     return 1;
 }
 static int hle_try(A64 *c) {
+    if (c->vc_cb && !(c->x[3] & 0xffffffffull)) c->vc_cb(c->vc_arg, (uint32_t)c->x[0], (uint32_t)c->x[1], (uint32_t)c->x[2] & 0xff);   /* (col, row, character) of an ordinary glyph; the cursor is painted with attributes != 0 */
+    if (c->hle_off) return 0;
     if (c->hle_st == 0) c->hle_st = hle_verify(c) ? 1 : 2;
     if (c->hle_st != 1) return 0;
     a64_phase = 5; int r = hle_paint32(c); a64_phase = 3;
