@@ -396,6 +396,7 @@ static A64Machine *alloc_m(A64MachineKind k, uint64_t base, uint64_t size) {
 }
 
 A64Machine *a64m_create_system(uint64_t ram_size) { return a64m_create_system_at(ram_size, A64M_RAM_BASE); }
+static void vc_cell(void *arg, uint32_t col, uint32_t row, uint32_t ch);
 A64Machine *a64m_create_system_at(uint64_t ram_size, uint64_t base) {
     g_diag_dumped = 0;
     A64Machine *m = alloc_m(A64M_KIND_SYSTEM, base, ram_size);
