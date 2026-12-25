@@ -1,5 +1,9 @@
 # История версий и разбор остановок
 
+## 0.4.812
+- Console text of user processes (launchd, BlueTool, mediaserverd, ...) now goes to the Normal and Full logs as `[console] fdN: ...` lines. Cause of the gap: without a serial console the kernel only paints this text on screen (video console), it never passes through any log stream. The text is now taken from the processes' write(1|2) system calls. CI 6 G steps: 1757 such lines. The Kernel tab is unchanged.
+- Not fixed yet: the slow screen output (every new line repaints the changed console cells one by one).
+
 ## 0.4.811
 - New "Full" log tab: everything in the order it happened (kernel and emulator lines mixed), every repeated line kept (the Kernel tab collapses repeats into `[last line repeated N more times]`), limit 24 MiB instead of 1 MiB. Copy/Save work as in the other tabs. Native: a fourth log stream (kind 3).
 
