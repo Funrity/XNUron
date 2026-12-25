@@ -860,7 +860,7 @@ static void wr_text(void *arg, unsigned fd, const char *txt, unsigned n) {
     A64Machine *m = (A64Machine *)arg; char o[1700]; unsigned k = 0;
     while (n && (txt[n - 1] == '\n' || txt[n - 1] == '\r')) n--;
     for (unsigned i = 0; i < n && k < sizeof o - 8; i++) { unsigned char ch = (unsigned char)txt[i]; if (ch >= 32 && ch < 127) o[k++] = (char)ch; else if (ch == '\n') { o[k++] = '\\'; o[k++] = 'n'; } else k += (unsigned)snprintf(o + k, 6, "\\x%02x", ch); }
-    o[k] = 0; if (k) a64m_log(m, "[console] fd%u: %s%s\n", fd, o, n >= 400 ? " [...]" : "");
+    o[k] = 0; if (k) { a64m_log(m, "[console] fd%u: %s%s\n", fd, o, n >= 400 ? " [...]" : ""); if (getenv("XN_CONLOG")) fprintf(stderr, "[console] fd%u: %s\n", fd, o); }
 }
 static void finish(A64Machine *m, A64MState st) {
     if (m->attempt) a64m_msgbuf_sync(m);
