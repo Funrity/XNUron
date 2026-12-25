@@ -130,6 +130,7 @@ typedef struct {
     uint64_t jmp_pc, jmp_to; unsigned jmp_n;   /*  MODELLED redirect: when pc==jmp_pc the instruction is NOT executed and execution continues at jmp_to */
     uint64_t hk_pc; unsigned hk_n;   /*  MODELLED hook: when pc==hk_pc, store byte [x19+0x10b]=1 and [x19+0x10c]=0 (see attempt.c; used for the missing SEP key store answer) */
     uint64_t wpc[4], wtg[4], wx0[4], wx1[4]; unsigned wn[4];   /* for an indirect call at pc==wpc[i] remember the last target (low 36 bits) and the number of executions */
+    void (*wr_cb)(void *arg, unsigned fd, const char *txt, unsigned n); void *wr_arg;   /* 0.4.812: every write(1|2, ...) of a user process, up to 400 bytes (the console text of launchd and the daemons) */
     uint8_t *cov, *callseen, *ex_seen; char wr_txt[512][136]; uint64_t wr_ttbr[512]; unsigned wr_fd[512], wr_n; uint64_t ex_list[1500], ex_far, ex_thr, ex_rs[256], ex_rt[256], ex_sr[256], ex_sret, ex_sx0, ex_sn; unsigned ex_sri; unsigned ex_n, ex_ri; uint64_t cov_base, cov_len; uint64_t callring[160]; unsigned call_total;   /* 1 bit per executed instruction word in [cov_base, cov_base+cov_len) */
     uint64_t nw_pc[96]; unsigned nw_n; uint64_t nw_step[96], nw_x0[96], nw_x1[96], nw_lr[96];   /* ring of the most recently FIRST-executed instructions (the frontier of new code) */
     uint64_t cr_pc[64], cr_tg[64]; unsigned cr_n; int cr_on;   /* ring of the last bl call sites executed with interrupts unmasked (daif==0) = what the last non-interrupt kernel thread called */

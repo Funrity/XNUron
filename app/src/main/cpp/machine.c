@@ -394,11 +394,13 @@ static A64Machine *alloc_m(A64MachineKind k, uint64_t base, uint64_t size) {
 }
 
 A64Machine *a64m_create_system(uint64_t ram_size) { return a64m_create_system_at(ram_size, A64M_RAM_BASE); }
+static void wr_text(void *arg, unsigned fd, const char *txt, unsigned n);
 A64Machine *a64m_create_system_at(uint64_t ram_size, uint64_t base) {
     g_diag_dumped = 0;
     A64Machine *m = alloc_m(A64M_KIND_SYSTEM, base, ram_size);
     if (!m) return NULL;
     a64_system_init(&m->cpu);
+    m->cpu.wr_cb = wr_text; m->cpu.wr_arg = m;
     A64Dev d[4] = {
         { A64M_UART_BASE, 0x1000, uart_r, uart_w, m, "uart" },
         { A64M_FB_BASE, 0x1000, fb_r, fb_w, m, "fb" },
@@ -852,6 +854,14 @@ static void msgbuf_tail(A64Machine *m) {
 }
 static double g_t0 = 0;   /* wall clock at the first a64m_run, for the speed line */
 static double mono_s(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9; }
+/* What user processes write to the console (write(1|2, ...)): launchd and the daemons print there, and with no serial console the kernel only paints it
+ * on the screen: it reaches neither the UART nor the kernel message buffer, so it was missing from every log (found 0.4.812). Goes to the "Normal" log. */
+static void wr_text(void *arg, unsigned fd, const char *txt, unsigned n) {
+    A64Machine *m = (A64Machine *)arg; char o[1700]; unsigned k = 0;
+    while (n && (txt[n - 1] == '\n' || txt[n - 1] == '\r')) n--;
+    for (unsigned i = 0; i < n && k < sizeof o - 8; i++) { unsigned char ch = (unsigned char)txt[i]; if (ch >= 32 && ch < 127) o[k++] = (char)ch; else if (ch == '\n') { o[k++] = '\\'; o[k++] = 'n'; } else k += (unsigned)snprintf(o + k, 6, "\\x%02x", ch); }
+    o[k] = 0; if (k) a64m_log(m, "[console] fd%u: %s%s\n", fd, o, n >= 400 ? " [...]" : "");
+}
 static void finish(A64Machine *m, A64MState st) {
     if (m->attempt) a64m_msgbuf_sync(m);
     m->state = st;
