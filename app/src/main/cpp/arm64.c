@@ -1401,6 +1401,64 @@ static int hle_try(A64 *c) {
     return r;
 }
 /* ---------------------------------------------------------------------------------------------------------------------------------
+ *  HLE of the video console's repaint loop (kernelcache 16A366): for every cell of a row the loop compares three byte planes (character, attribute,
+ *  colour) of the new buffer with the old one and repaints only when they differ. A new line of text scrolls the whole screen, so it scans ~26000 cells
+ *  (20 instructions each) of which ~1000 differ: that scan was 37 % of all steps. The loop head (scan_pc = 0x...b84410) skips the run of equal cells
+ *  at once: registers, flags and the step count (20 per cell) are exactly what the loop would have produced, then execution continues at the first cell
+ *  that differs (loop head) or at the row end (0x...b84520). Declines when nothing can be skipped, on unusual memory, or if a timer would fire inside.
+ * Loop registers: x20/x26 row bases (old / new index), x22 column, planes at [x27+2728], [x28+2736], [x25+2744], width at [x27+2720]. */
+#define SCAN_WORDS 68u
+#define SCAN_HASH 0x2286abec169a8790ull
+static int scan_verify(A64 *c) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (unsigned k = 0; k < SCAN_WORDS; k++) { uint32_t w; if (!hle_rd32(c, c->scan_pc + 4ull * k, &w)) return 0; for (int b = 0; b < 4; b++) { h ^= (w >> (8 * b)) & 0xff; h *= 0x100000001b3ull; } }
+    return h == SCAN_HASH;
+}
+static int scan_try(A64 *c) {
+    if (c->scan_st == 0) c->scan_st = scan_verify(c) ? 1 : 2;
+    if (c->scan_st != 1) return 0;
+    uint64_t t, pp[3], W64;
+    if (ld(c, c->x[27] + 2720, 2, &W64)) return 0;
+    if (ld(c, c->x[27] + 2728, 3, &pp[0]) || ld(c, c->x[28] + 2736, 3, &pp[1]) || ld(c, c->x[25] + 2744, 3, &pp[2])) return 0;
+    (void)t;
+    const uint32_t W = (uint32_t)W64, col = (uint32_t)c->x[22], ia = (uint32_t)c->x[20], ib = (uint32_t)c->x[26];
+    if (col >= W || W > 100000u) return 0;
+    uint32_t m = col;
+    while (m < W) {
+        uint32_t len = W - m; const uint8_t *ha[3], *hb[3];
+        for (int p = 0; p < 3; p++) {
+            uint64_t va = pp[p] + (uint32_t)(ia + m), vb = pp[p] + (uint32_t)(ib + m);
+            uint32_t l1 = 0x1000u - (uint32_t)(va & 0xfff), l2 = 0x1000u - (uint32_t)(vb & 0xfff);
+            if (l1 < len) len = l1; if (l2 < len) len = l2;
+        }
+        for (int p = 0; p < 3; p++) {
+            ha[p] = hle_hp(c, pp[p] + (uint32_t)(ia + m), len, 0); hb[p] = hle_hp(c, pp[p] + (uint32_t)(ib + m), len, 0);
+            if (!ha[p] || !hb[p]) return 0;
+        }
+        uint32_t k = 0;
+        while (k < len && ha[0][k] == hb[0][k] && ha[1][k] == hb[1][k] && ha[2][k] == hb[2][k]) k++;
+        m += k;
+        if (k < len) break;
+    }
+    const uint32_t cnt = m - col;
+    if (cnt == 0) return 0;
+    const uint64_t n = 20ull * cnt;
+    if (c->mode == A64_MODE_SYSTEM) {
+        const uint64_t now = a64_counter(c);
+        if ((c->cntv_ctl & 3) == 1 && c->cntv_cval > now && c->cntv_cval - now < n) return 0;
+        if ((c->cntp_ctl & 3) == 1 && c->cntp_cval > now && c->cntp_cval - now < n) return 0;
+    }
+    { const uint32_t la = ia + m - 1, lb = ib + m - 1; uint8_t b3 = 0, b1 = 0; { const uint8_t *q;
+        if (!(q = hle_hp(c, pp[2] + la, 1, 0))) return 0; b3 = *q;
+        if (!(q = hle_hp(c, pp[0] + lb, 1, 0))) return 0; b1 = *q; }
+      c->x[19] = la; c->x[24] = lb; c->x[3] = b1; c->x[11] = b3; c->x[8] = pp[0]; }
+    c->x[9] = W; c->x[10] = W; c->x[22] = m;
+    { const uint32_t r = m - W; c->n = r >> 31; c->z = r == 0; c->c = m >= W; c->v = (((m ^ W) & (m ^ r)) >> 31) & 1; }
+    c->pc = m < W ? c->scan_pc : c->scan_pc + 0x110ull;   /* row end: 0x...b84520 */
+    c->steps += n; c->scan_calls++; c->scan_saved += n - 1;
+    return 1;
+}
+/* ---------------------------------------------------------------------------------------------------------------------------------
  *  HLE of the XNU SHA-256 block function (ARMv8 crypto extension, entry sha_pc = 0xfffffff0081d6460, K table 0x100 bytes before it):
  * x0 = state (8 words), x1 = number of 64-byte blocks (>= 1), x2 = data, x3 = K table (code-signature hashing in the kernel). The replacement is exact:
  * the function with its K table (243 words) must hash to the expected value; it saves v0-v7 and v16-v24 in a 272-byte stack frame and restores
@@ -1794,6 +1852,7 @@ __attribute__((noinline)) static int step_hooks_a(A64 *c, uint64_t pc, uint32_t 
     }
     if (__builtin_expect(c->hle_pc != 0, 0) && pc == c->hle_pc && hle_try(c) > 0) return 1;
     if (__builtin_expect(c->sha_pc != 0, 0) && pc == c->sha_pc && sha_try(c) > 0) return 1;
+    if (__builtin_expect(c->scan_pc != 0, 0) && pc == c->scan_pc) { if (scan_try(c) > 0) return 1; c->scan_decl++; }
     if (__builtin_expect(c->ret0_pc != 0, 0) && pc == c->ret0_pc && i == 0xd503237fu) { c->ret0_hits++; c->x[0] = 0; c->pc = c->x[30]; c->steps++; return 1; }   /*  MODELLED: AppleSOCTuner::start waits forever for the "function-dispidle_ctrl" provider (blocks the IOKit matching thread, so nothing after it - IOMedia, IOMediaBSDClient - is ever matched); (the first attempt, a NULL from the waiting helper, made its REQUIRE macro panic) AppleSOCTuner::start (0x8836b20) is entered and returns false at once, so the driver just does not attach */
     /*  MODELLED: IODTNVRAM::setProperty (0x80c8c60) while _ofDict ([this+192]) is still NULL (the NVRAM controller is never registered here, so initOFVariables never ran) does what that function's prologue does, as guest calls on a scratch stack below sp:
      * OSDictionary::withCapacity(1) (0x80157fc) -> [this+192], then kalloc_canblock(&16, 1, site 0x8f97b80) (0x7a554b8) -> a 16-byte record {0, 0, byte 11 = 0x22} -> [this+224] (the code at 0x80c8e54 reads byte 11 of it); then the original call continues unchanged. */
@@ -2669,7 +2728,7 @@ static int jit_try(A64 *c, uint64_t limit) {
 uint64_t a64_cur_block_pc(const A64 *c) { const JBlk *b = (const JBlk *)c->jit_cur; return b ? b->pc : 0; }   /* XN_PHASE=2: where the native time goes (sampler, signal context) */
 static void wb_rebuild(A64 *c) {
     uint64_t l[] = { c->e6_pc ? 0xfffffff007ed1ca8ull : 0, c->nh_pc, c->nh_pc2, c->nh_pc3, c->cap_pc, c->hk_pc, c->wp_pc, c->wp_pc ? 0xfffffff0082e94dcull : 0, c->wp_pc ? 0xfffffff008075e48ull : 0, c->wp_pc ? 0xfffffff0082e9becull : 0,
-        c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->snap_pc, c->hist_pc, c->hle_pc, c->sha_pc, c->ret0_pc, c->wq_on ? 0xfffffff0080761f4ull : 0, c->aks_on ? 0xfffffff00899052cull : 0, c->nv_on ? 0xfffffff0080c8c60ull : 0, c->nv_on ? 0xfffffff0080c6170ull : 0, c->ub_on ? 0xfffffff008ea4388ull : 0, c->ub_on ? 0xfffffff008282e4cull : 0 };
+        c->fp_pc ? 0xfffffff00814a8c0ull : 0, c->fp_pc ? 0xfffffff00814a7a0ull : 0, c->fp_pc, c->wp2_pc, c->ch_pc, c->bt_pc, c->ct_arm_pc, c->jmp_pc, c->pp2_pc, c->snap_pc, c->hist_pc, c->hle_pc, c->sha_pc, c->scan_pc, c->ret0_pc, c->wq_on ? 0xfffffff0080761f4ull : 0, c->aks_on ? 0xfffffff00899052cull : 0, c->nv_on ? 0xfffffff0080c8c60ull : 0, c->nv_on ? 0xfffffff0080c6170ull : 0, c->ub_on ? 0xfffffff008ea4388ull : 0, c->ub_on ? 0xfffffff008282e4cull : 0 };
     const int mw0 = c->mw_any;
     c->mw_any = (c->bh_hi && c->bh_n < 64) || (c->watch_hi && c->watch_n < 24) || (c->sw_hi && c->sw_n < 16) || (c->swb[0].hi && c->swb[0].n < 8) || (c->swb[1].hi && c->swb[1].n < 8);   /* memory-watch recorders only while one can still record */
     if (mw0 != c->mw_any) { memset(c->tlb_tag, 0, sizeof c->tlb_tag); memset(c->tlb_hd, 0, sizeof c->tlb_hd); memset(c->tlb_hw, 0, sizeof c->tlb_hw); c->if_valid = false; }   /* watches switched on/off: refill the fast-path deltas */
