@@ -123,6 +123,7 @@ int main(int argc, char **argv) {
     while ((n = a64m_log_read(m, off, b, 65536)) > 0) { fwrite(b, 1, n, stdout); off += n; }
     fprintf(stderr, "final state %d, log %zu bytes\n", (int)st, off);
     { A64 *c = a64m_cpu(m);   /* where is the CPU when the run ends? */
+      fprintf(stderr, "[timers] counter=%llu CNTP ctl=%llx cval=%llu | CNTV ctl=%llx cval=%llu\n", (unsigned long long)a64_counter(c), (unsigned long long)c->cntp_ctl, (unsigned long long)c->cntp_cval, (unsigned long long)c->cntv_ctl, (unsigned long long)c->cntv_cval);
       fprintf(stderr, "[cpu] EL%d pc=0x%llx sp=0x%llx daif=0x%x idle=%d steps=%llu cnt_skip=%llu exceptions=%llu fiq=%llu irq_line=%d esr=0x%llx elr=0x%llx far=0x%llx\n", c->el, (unsigned long long)c->pc, (unsigned long long)c->sp, c->daif, (int)c->idle,
               (unsigned long long)c->steps, (unsigned long long)c->cnt_skip, (unsigned long long)c->exc_count, (unsigned long long)c->fiq_count, (int)c->irq_line, (unsigned long long)c->esr_el1, (unsigned long long)c->elr_el1, (unsigned long long)c->far_el1);
       if (c->hist_pc) { fprintf(stderr, "[hist] entries of pc 0x%llx by (lr, x1): other=%llu\n", (unsigned long long)c->hist_pc, (unsigned long long)c->hist_other); for (unsigned k = 0; k < c->hist_n; k++) fprintf(stderr, "[hist]  lr=%llx x1=%llx n=%llu\n", (unsigned long long)c->hist_lr[k], (unsigned long long)c->hist_x1[k], (unsigned long long)c->hist_cnt[k]); }
