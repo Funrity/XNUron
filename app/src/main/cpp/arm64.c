@@ -50,7 +50,11 @@ static uint64_t smulh(uint64_t a, uint64_t b) {
 
 /* ------------------------------------------------------------ time / IRQ */
 
-uint64_t a64_counter(const A64 *c) { return c->steps + c->cnt_skip; }
+uint64_t a64_counter(const A64 *c) { return (c->steps >> c->cnt_shift) + c->cnt_skip; }
+static uint64_t steps_until(const A64 *c, uint64_t cval) {   /* instructions until the counter reaches cval (0 = already there) */
+    if (cval <= a64_counter(c)) return 0;
+    return ((cval - c->cnt_skip) << c->cnt_shift) - c->steps;
+}
 void a64_advance_time(A64 *c, uint64_t t) { c->cnt_skip += t; }
 
 static bool timer_asserted(const A64 *c) {
@@ -2613,8 +2617,8 @@ static int jit_try(A64 *c, uint64_t limit) {
     uint64_t budget = limit - c->steps;
     if (c->mode == A64_MODE_SYSTEM) {
         uint64_t now = a64_counter(c);
-        if ((c->cntv_ctl & 3) == 1 && c->cntv_cval > now && c->cntv_cval - now < budget) budget = c->cntv_cval - now;
-        if ((c->cntp_ctl & 3) == 1 && c->cntp_cval > now && c->cntp_cval - now < budget) budget = c->cntp_cval - now;
+        if ((c->cntv_ctl & 3) == 1 && c->cntv_cval > now && steps_until(c, c->cntv_cval) < budget) budget = steps_until(c, c->cntv_cval);
+        if ((c->cntp_ctl & 3) == 1 && c->cntp_cval > now && steps_until(c, c->cntp_cval) < budget) budget = steps_until(c, c->cntp_cval);
         if ((c->el == 0 || !(c->daif & 2)) && a64_irq_asserted(c)) { JR(4); return 0; }
         if ((c->el == 0 || !(c->daif & 1)) && fiq_asserted(c)) { JR(4); return 0; }
         if (c->irq_line && (c->el == 0 || !(c->daif & 2))) { JR(4); return 0; }
