@@ -1,5 +1,8 @@
 # История версий и разбор остановок
 
+## 0.4.813
+- The "Full" log tab and its native stream are removed (it was not what was wanted). Kernel and Normal tabs are unchanged; console text of user processes stays in Normal.
+
 ## 0.4.812
 - Console text of user processes (launchd, BlueTool, mediaserverd, ...) now goes to the Normal and Full logs as `[console] fdN: ...` lines. Cause of the gap: without a serial console the kernel only paints this text on screen (video console), it never passes through any log stream. The text is now taken from the processes' write(1|2) system calls. CI 6 G steps: 1757 such lines. The Kernel tab is unchanged.
 - Not fixed yet: the slow screen output (every new line repaints the changed console cells one by one).
