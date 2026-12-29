@@ -1,5 +1,8 @@
 # История версий и разбор остановок
 
+## 0.4.814
+- Blank Data volume now has the directory skeleton of /private/var (root, mobile, db, db/timezone, tmp, keybags, wireless, ...; 76 folders; rebuilt catalog B-tree by tools/gen_hfs_dirs.py). Before, daemons failed on missing directories: tzinit aborted, MobileInternetSharing respawned every 10 s ("Unable to set current working directory"), coresymbolicationd could not create its cache. CI 14 G steps: no more of these errors, more daemons start (nanoregistryd, SetupAssistant, installd).
+
 ## 0.4.813
 - The "Full" log tab and its native stream are removed (it was not what was wanted). Kernel and Normal tabs are unchanged; console text of user processes stays in Normal.
 
