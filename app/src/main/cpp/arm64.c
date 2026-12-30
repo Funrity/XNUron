@@ -1550,7 +1550,7 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
     int ok = !rt_rd(c, med + 168, &size) && !rt_rd(c, med + 160, &base) && !rt_rd(c, d + 80, &len) && !rt_rd(c, d + 96, &rarr) && !rt_rd(c, d + 104, &rcnt);
     { uint64_t vp0 = 0;   /* an IOSubMemoryDescriptor (vtable 0xfffffff0077eb948: _parent at +96, _start at +104) at offset 0 of the real descriptor: the clamped tail read of fsck_hfs (0x7000 of a 0x8000 buffer) */
       if (ok && !rt_rd(c, d, &vp0) && vp0 == 0xfffffff0077eb948ull && rcnt == 0 && (rarr >> 36) == 0xffffffeull) { uint64_t par = rarr; ok = !rt_rd(c, par + 96, &rarr) && !rt_rd(c, par + 104, &rcnt); d = par; } }
-    if (ok && (len == 0 || len > (16u << 20) || rcnt == 0 || rcnt > 16 || start + len < start || start + len > size)) ok = 0;
+    if (ok && (len == 0 || len > (64u << 20) || rcnt == 0 || rcnt > 16 || start + len < start || start + len > size)) ok = 0;
     if (ok) { uint64_t done = 0, off = base + start;
         uint64_t iov = rarr, niov = rcnt, p0 = 0;   /* a kIOMemoryTypeUIO descriptor (raw device read by fsck_hfs): _ranges points at the caller's uio_t; its iovec array pointer is the first word (inside the uio), the iovec count the second */
         if (!rt_rd(c, rarr, &p0) && (p0 >> 48) == 0xffffull && p0 > rarr && p0 < rarr + 0x100 && !rt_rd(c, rarr + 8, &niov) && niov >= 1 && niov <= 16) iov = p0; else niov = rcnt;
@@ -1568,7 +1568,7 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
             else { ds_rw(c, off + done, tmp, rl, 0); if (hle_wrbuf(c, ra, tmp, rl)) ok = 0; }
             free(tmp); done += rl; }
         if (ok && done != len) ok = 0; }
-    if (!ok && rarr == 0 && rcnt == 0 && len && len <= (1u << 24) && !rt_rd(c, med + 168, &size) && start + len <= size) {
+    if (!ok && rarr == 0 && rcnt == 0 && len && len <= (64u << 20) && !rt_rd(c, med + 168, &size) && start + len <= size) {
         /*  MODELLED: a UPL-backed IOGeneralMemoryDescriptor (the vnode pager / vn_rdwr into a kernel buffer): no range array; the pages are an upl_page_info list
            (8 bytes each, ppnum in the low 32 bits) inside the ioGMDData that sits inline at d+0x138 (pointer at d+288), the first entry 24 bytes into it. ppnum is in
            16 KiB pages (pa = ppn << 14); the kernel reaches RAM through a linear map whose offset is calibrated from the descriptor object itself. */
