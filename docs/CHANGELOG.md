@@ -1,5 +1,8 @@
 # История версий и разбор остановок
 
+## 0.4.815
+- Fix: crash on start (ArrayIndexOutOfBounds in MainActivity.onCreate) caused by removing the Full tab in 0.4.813: the tab loop still ran for 3 tabs.
+
 ## 0.4.814
 - Blank Data volume now has the directory skeleton of /private/var (root, mobile, db, db/timezone, tmp, keybags, wireless, ...; 76 folders; rebuilt catalog B-tree by tools/gen_hfs_dirs.py). Before, daemons failed on missing directories: tzinit aborted, MobileInternetSharing respawned every 10 s ("Unable to set current working directory"), coresymbolicationd could not create its cache. CI 14 G steps: no more of these errors, more daemons start (nanoregistryd, SetupAssistant, installd).
 

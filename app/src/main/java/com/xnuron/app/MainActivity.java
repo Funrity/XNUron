@@ -169,7 +169,7 @@ public class MainActivity extends Activity {
         seg.setBackground(t.shape(t.container, 60));
         seg.setPadding(t.dp(4), t.dp(4), t.dp(4), t.dp(4));
         String[] names = { "Kernel", "Normal" };
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < names.length; i++) {
             final int idx = i;
             tabButtons[i] = t.pill(this, names[i], Color.TRANSPARENT, t.onSurfaceVariant, 40, 14f);
             tabButtons[i].setOnClickListener(v -> selectTab(idx));
