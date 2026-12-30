@@ -1,5 +1,8 @@
 # История версий и разбор остановок
 
+## 0.4.816
+- Fix: writes to the Data volume (disk0s2) failed with "disk0s2: general error": the IOMedia HLE handled UPL-backed descriptors (vnode pager) only for reads; now also for writes (contiguous run and scattered page list); the request size limit is 64 MiB (a 35 MiB write was refused). CI 14 G steps: 0 failed I/O (before: 8).
+
 ## 0.4.815
 - Fix: crash on start (ArrayIndexOutOfBounds in MainActivity.onCreate) caused by removing the Full tab in 0.4.813: the tab loop still ran for 3 tabs.
 
