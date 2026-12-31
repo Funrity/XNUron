@@ -1,6 +1,7 @@
 /* XNUron ARM64 core - see arm64.h for scope and limits. */
 #include "arm64.h"
 static int rt_rd(A64 *c, uint64_t a, uint64_t *out);
+#include <stdarg.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1540,6 +1541,7 @@ static int upl_list_differs(A64 *c, uint64_t d, unsigned cnt, uint64_t ppn) {
     if (diff) { static int nlog; if (nlog++ < 20) fprintf(stderr, "[io-mism] d=%llx cnt=%u ppn=%llx list differs from the contiguous run\n", (unsigned long long)d, cnt, (unsigned long long)ppn); }
     return diff;
 }
+static void io_diag(A64 *c, const char *fmt, ...) { char b[400]; va_list ap; va_start(ap, fmt); int n = vsnprintf(b, sizeof b, fmt, ap); va_end(ap); if (n > 0) { fputs(b, stderr); if (c->wr_cb) c->wr_cb(c->wr_arg, 99, b, (unsigned)(n < 399 ? n : 399)); } }   /* 0.4.817: failing disk requests also reach the Normal log as [console] fd99 */
 static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
     if (c->x[30] == pc) {   /* continuation after the completion action returned */
         for (int k = 0; k < c->io_n; k++) if (c->io_sp[k] == c->sp) { c->x[0] = 0; c->pc = c->io_lr[k]; c->io_n--; c->io_sp[k] = c->io_sp[c->io_n]; c->io_lr[k] = c->io_lr[c->io_n]; c->steps++; return 1; }
@@ -1612,15 +1614,15 @@ static int io_rw_hook(A64 *c, uint64_t pc, int wr) {
             if (u) ok = 1; } }
         }
     if (!ok && c->io_fail < 4 && rarr && rcnt) { uint64_t ra = 0, rl = 0, pa = 0; rt_rd(c, rarr, &ra); rt_rd(c, rarr + 8, &rl); int xr = MMU_ON(c) ? xlate(c, ra, &pa) : 0;   /*  diag */
-        fprintf(stderr, "[io-hle] range0 ra=%llx rl=%llx xlate=%d pa=%llx pages_ok=%d wr=%d\n", (unsigned long long)ra, (unsigned long long)rl, xr, (unsigned long long)pa, hle_pages_ok(c, ra, rl ? rl : 1, 1), wr); }
-    if (!ok && c->io_fail < 4) fprintf(stderr, "[io-hle] fail med=%llx start=%llx d=%llx size=%llx base=%llx len=%llx rarr=%llx rcnt=%llx comp=%llx\n", (unsigned long long)med, (unsigned long long)start, (unsigned long long)d, (unsigned long long)size, (unsigned long long)base, (unsigned long long)len, (unsigned long long)rarr, (unsigned long long)rcnt, (unsigned long long)comp);
+        io_diag(c, "[io-hle] range0 ra=%llx rl=%llx xlate=%d pa=%llx pages_ok=%d wr=%d\n", (unsigned long long)ra, (unsigned long long)rl, xr, (unsigned long long)pa, hle_pages_ok(c, ra, rl ? rl : 1, 1), wr); }
+    if (!ok && c->io_fail < 4) io_diag(c, "[io-hle] fail med=%llx start=%llx d=%llx size=%llx base=%llx len=%llx rarr=%llx rcnt=%llx comp=%llx\n", (unsigned long long)med, (unsigned long long)start, (unsigned long long)d, (unsigned long long)size, (unsigned long long)base, (unsigned long long)len, (unsigned long long)rarr, (unsigned long long)rcnt, (unsigned long long)comp);
     if (!ok && c->io_fail < 4) { uint64_t q[72]; for (int k = 0; k < 72; k++) { q[k] = 0; rt_rd(c, d + 8 * k, &q[k]); } fprintf(stderr, "[io-desc] d=%llx:", (unsigned long long)d); for (int k = 0; k < 72; k++) fprintf(stderr, " %llx", (unsigned long long)q[k]); fprintf(stderr, "\n"); uint64_t v = 0; for (int k = 0; k < 72; k++) if ((q[k] >> 36) == 0xffffffeull && k > 0) { uint64_t qq[24]; for (int z = 0; z < 24; z++) qq[z] = 0, rt_rd(c, q[k] + 8 * z, &qq[z]); fprintf(stderr, "[io-desc] +%d -> %llx:", k * 8, (unsigned long long)q[k]); for (int z = 0; z < 24; z++) fprintf(stderr, " %llx", (unsigned long long)qq[z]); fprintf(stderr, "\n"); } (void)v; }
     if (!ok) { c->io_fail++;
         /* IOStorage::read returns void, the completion is the only answer: returning without calling it left the caller (fsck_hfs reading past the end of the container) waiting forever.
            Complete with an error (kIOReturnBadArgument for a request beyond the media, kIOReturnError otherwise), exactly what IOMedia::read does for a bad request. */
         uint64_t tgt = 0, act = 0, par = 0; uint64_t st = (size && start + len > size) ? 0xe00002c2ull : 0xe00002bcull;
         if (comp && !rt_rd(c, comp, &tgt) && !rt_rd(c, comp + 8, &act) && !rt_rd(c, comp + 16, &par) && (act >> 32) == 0xfffffff0ull && c->io_n < 8) {
-            if (c->io_fail <= 8) fprintf(stderr, "[io-hle] completing with error %llx (start=%llx len=%llx size=%llx)\n", (unsigned long long)st, (unsigned long long)start, (unsigned long long)len, (unsigned long long)size);
+            if (c->io_fail <= 8) io_diag(c, "[io-hle] completing with error %llx (start=%llx len=%llx size=%llx)\n", (unsigned long long)st, (unsigned long long)start, (unsigned long long)len, (unsigned long long)size);
             c->io_sp[c->io_n] = c->sp; c->io_lr[c->io_n++] = lr;
             c->x[0] = tgt; c->x[1] = par; c->x[2] = st; c->x[3] = 0; c->x[30] = pc; c->pc = act; c->steps++; return 1; }
         c->x[0] = 0xe00002bcull; c->pc = lr; c->steps++; return 1; }

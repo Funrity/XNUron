@@ -1,5 +1,8 @@
 # История версий и разбор остановок
 
+## 0.4.817
+- Diagnostics: failing disk requests (`[io-hle] fail …`, `completing with error …`) are now also written to the Normal log as `[console] fd99: …` (0.4.816 on the phone still showed `disk0s2: general error` x7 after `powerd: invalid zlib header`, not reproducible on CI).
+
 ## 0.4.816
 - Fix: writes to the Data volume (disk0s2) failed with "disk0s2: general error": the IOMedia HLE handled UPL-backed descriptors (vnode pager) only for reads; now also for writes (contiguous run and scattered page list); the request size limit is 64 MiB (a 35 MiB write was refused). CI 14 G steps: 0 failed I/O (before: 8).
 
